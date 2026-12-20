@@ -5,6 +5,19 @@ see assets, liabilities, and net worth over time. Multi-user: every person gets
 their own login, with data fully isolated per account — other users can never see
 anything in yours.
 
+<table>
+  <tr>
+    <td><img src="docs/screenshots/dashboard.png" alt="Net worth dashboard" width="100%"></td>
+    <td><img src="docs/screenshots/dashboard-dark.png" alt="Dashboard in dark mode" width="100%"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/allocation.png" alt="Investment allocation" width="100%"></td>
+    <td><img src="docs/screenshots/login.png" alt="Sign in page" width="100%"></td>
+  </tr>
+</table>
+
+<em>Screenshots show a demo account with fictional data.</em>
+
 | Layer     | Tech                                            |
 |-----------|--------------------------------------------------|
 | Frontend  | Angular 22 (standalone, signals), Chart.js, Plaid Link |
