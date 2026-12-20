@@ -5,7 +5,7 @@ see assets, liabilities, and net worth over time. Multi-user: every person gets
 their own login, with data fully isolated per account — other users can never see
 anything in yours.
 
-**🚀 Try it live: [mynetworth360.com](https://www.mynetworth360.com)**
+**🚀 Try it live: <a href="https://www.mynetworth360.com" target="_blank" rel="noopener">mynetworth360.com</a>**
 
 <table>
   <tr>
