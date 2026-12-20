@@ -566,6 +566,39 @@ The Investments section lives under `/investments…` (renamed from
 - Net worth classification: assets = depository/investment/broker;
   liabilities = credit/loan/student (see `NetWorthService`).
 
+## Project status
+
+Actively developed. The core product is complete and in daily use; the roadmap
+below is optional polish, not missing foundations.
+
+### What works today
+
+- **Multi-user & privacy** — registration/login with JWT sessions, optional 2FA,
+  and complete per-user data isolation.
+- **Bank & brokerage linking (Plaid)** — connect depository, credit, investment,
+  and crypto accounts; automatic daily sync plus on-demand sync with an
+  idempotent payload-replay audit log.
+- **Net worth dashboard** — assets, liabilities, and net worth over time with a
+  rolling history chart; investment net worth broken out separately.
+- **Investments** — holdings with live and stored prices, day change, cost basis,
+  purchase lots, realized P&L (FIFO / LIFO / lot-targeted sales), dividends,
+  and tax-lot bulk import.
+- **Everything else you own** — precious-metals ledger, crypto watch, real
+  estate with expense ledgers, a manual stock ledger, and other assets.
+- **Market data** — quotes, a live snapshot page, and benchmark comparison.
+- **Imports & transactions** — spreadsheet imports, a transaction ledger, and
+  manual entry for anything not covered by a linked account.
+- **A polished UI** — light/dark/matrix themes, multiple color palettes, and a
+  responsive layout that works on phones (portrait and landscape).
+
+### Roadmap (ideas, not promises)
+
+- Plaid webhooks for near-real-time updates (the daily scheduler covers refreshes today).
+- Optional access gate for self-hosters who want to keep registrations closed.
+- More import formats and richer reporting.
+
+Contributions and forks welcome — see the [License](#license).
+
 ## License
 
 Released under the [MIT License](LICENSE) — you are free to fork, modify,
