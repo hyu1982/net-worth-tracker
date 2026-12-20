@@ -5,7 +5,7 @@ see assets, liabilities, and net worth over time. Multi-user: every person gets
 their own login, with data fully isolated per account — other users can never see
 anything in yours.
 
-🚀 <a href="https://www.mynetworth360.com" target="_blank" rel="noopener noreferrer"><strong>Try it live: mynetworth360.com</strong></a>
+**🚀 Try it live: [mynetworth360.com](https://www.mynetworth360.com)**
 
 <table>
   <tr>
@@ -620,4 +620,3 @@ Released under the [MIT License](LICENSE) — you are free to fork, modify,
 and distribute this project for any purpose, including commercially, as
 long as the copyright notice is kept. See the [LICENSE](LICENSE) file for
 details.
-TESTLINK: <a href="https://github.com" target="_blank">target test</a>
