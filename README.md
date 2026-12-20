@@ -11,6 +11,7 @@ anything in yours.
 | Backend   | Java 25, Spring Boot 4.2.0, Spring Security (JWT), Flyway |
 | Database  | PostgreSQL 19                                    |
 | Plaid     | Sandbox → Production via `plaid.base-url`        |
+| License   | MIT — fork it, modify it, make it yours          |
 
 ## Project layout
 
@@ -564,3 +565,10 @@ The Investments section lives under `/investments…` (renamed from
   ever needed.)
 - Net worth classification: assets = depository/investment/broker;
   liabilities = credit/loan/student (see `NetWorthService`).
+
+## License
+
+Released under the [MIT License](LICENSE) — you are free to fork, modify,
+and distribute this project for any purpose, including commercially, as
+long as the copyright notice is kept. See the [LICENSE](LICENSE) file for
+details.
