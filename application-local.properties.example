@@ -1,0 +1,14 @@
+# TEMPLATE — copy to application-local.properties and fill in real values.
+# (Or just run .\setup.ps1 — it does this for you, interactively.)
+# application-local.properties is gitignored and NEVER committed.
+# It is imported automatically via spring.config.import in application.properties,
+# from BOTH the project root and backend\ (write it to both places).
+
+spring.datasource.username=postgres
+spring.datasource.password=your-db-password
+plaid.client-id=your-plaid-client-id
+plaid.client-secret=your-plaid-secret
+
+# Session-signing secret — REQUIRED outside localhost (32+ chars).
+# setup.ps1 auto-generates a strong random one if you leave it blank.
+app.jwt.secret=

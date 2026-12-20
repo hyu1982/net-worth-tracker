@@ -1,0 +1,11 @@
+-- V36: Clean up orphaned global settings rows.
+--
+--  daily.plaid-sync    — never read by any code; Plaid daily sync is
+--                        per-connection (plaid_item.daily_sync) since the
+--                        Tracking-page redesign. Dead key from an older design.
+--  net-worth.real-estate — migrated to per-user user_setting in V34; the
+--                        original global row was left behind.
+--
+-- Idempotent; safe whether or not V34 has run. The only live global key is
+-- daily.market-data (AppSettingsService).
+DELETE FROM app_setting WHERE setting_key IN ('daily.plaid-sync', 'net-worth.real-estate');

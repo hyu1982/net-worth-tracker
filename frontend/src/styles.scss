@@ -1,0 +1,265 @@
+/* Global styles — greenback-dollar design tokens, light/dark, red/green conventions */
+:root {
+  /* Aged-paper neutrals with a green cast */
+  --bg: #f1f3ec;
+  --surface: #fbfaf4;
+  --border: #d9ddcf;
+  --muted: #5f6f60;
+  --text: #1c2a20;
+
+  /* Engraved banknote green */
+  --accent: #1e6b3a;
+  --accent-rgb: 30 107 58;
+  /* Text color for accent-filled surfaces (buttons, highlight cards, chips).
+     Light accents take white; dark/matrix accents take near-black — white on
+     a bright accent was unreadable, so every accent surface uses this token. */
+  --on-accent: #ffffff;
+  --on-accent-negative: #ffd9d9;  /* negative figures on the highlight card */
+  --nav-bg: #f7f6ee;
+  --nav-hover: rgb(30 107 58 / 0.08);
+
+  /* Treasury-seal red */
+  --danger: #b91c1c;
+
+  /* Up/down — western convention default */
+  --gain: #15803d;
+  --loss: #b91c1c;
+
+  --nav-offset: 0px; /* set by the sidebar shell per layout */
+}
+
+/* Dark theme — deep forest / midnight vault */
+html[data-theme="dark"] {
+  --bg: #0e1411;
+  --surface: #16211b;
+  --border: #27392e;
+  --muted: #8fa394;
+  --text: #dfe9e0;
+
+  --accent: #58b87c;
+  --accent-rgb: 88 184 124;
+  --on-accent: #0e1411;  /* dark text: white fails on mid-green */
+  --on-accent-negative: #7f1d1d;
+  --nav-bg: #121a15;
+  --nav-hover: rgb(88 184 124 / 0.14);
+
+  --danger: #e57373;
+
+  --gain: #4caf7d;
+  --loss: #e57373;
+}
+
+/* Red-envelope (hongbao) palette — Asian prosperity red. Overrides only the
+   surface/accent tokens; --gain/--loss stay governed by the W/A convention
+   rules below, so the convention toggle works under either palette. */
+html[data-palette="red"] {
+  --bg: #f9f2ec;          /* warm ivory */
+  --surface: #fffcf8;
+  --border: #e9d8cd;
+  --muted: #7d6157;
+  --text: #2e1d17;
+
+  --accent: #c8102e;      /* hongbao vermilion */
+  --accent-rgb: 200 16 46;
+  --on-accent: #ffffff;
+  --on-accent-negative: #ffd9d9;
+  --nav-bg: #fdf6f0;
+  --nav-hover: rgb(200 16 46 / 0.08);
+
+  --danger: #9b1c2c;      /* deeper crimson, distinct from the accent */
+}
+
+/* Dark red envelope — lacquer and candlelight */
+html[data-theme="dark"][data-palette="red"] {
+  --bg: #170d0d;
+  --surface: #221414;
+  --border: #3e2727;
+  --muted: #b39189;
+  --text: #f1e3dd;
+
+  --accent: #ef6a6a;      /* softer vermilion for dark surfaces */
+  --accent-rgb: 239 106 106;
+  --on-accent: #170d0d;  /* dark text: white fails on soft vermilion */
+  --on-accent-negative: #7f1d1d;
+  --nav-bg: #1c1111;
+  --nav-hover: rgb(239 106 106 / 0.14);
+
+  --danger: #e57373;
+}
+
+/* Navy palette — admiral blue anchored on #000094, cool paper neutrals */
+html[data-palette="navy"] {
+  --bg: #edeff7;
+  --surface: #f8f9fd;
+  --border: #c8cde2;
+  --muted: #565b7d;
+  --text: #131629;
+
+  --accent: #000094;
+  --accent-rgb: 0 0 148;
+  --on-accent: #ffffff;
+  --on-accent-negative: #ffd9d9;
+  --nav-bg: #eff1fa;
+  --nav-hover: rgb(0 0 148 / 0.08);
+
+  --danger: #b91c1c;
+}
+
+/* Dark navy — midnight harbor (accent lightened for contrast on dark) */
+html[data-theme="dark"][data-palette="navy"] {
+  --bg: #0b0d1c;
+  --surface: #151831;
+  --border: #272c4e;
+  --muted: #949ac0;
+  --text: #e0e3f5;
+
+  --accent: #8a93e6;
+  --accent-rgb: 138 147 230;
+  --on-accent: #0b0d1c;  /* dark text: white fails on light lavender */
+  --on-accent-negative: #7f1d1d;
+  --nav-bg: #10122a;
+  --nav-hover: rgb(138 147 230 / 0.14);
+
+  --danger: #e57373;
+}
+
+/* Matrix theme — phosphor green on black, straight out of the construct.
+   Placed after the palette blocks so it wins over any palette combination;
+   the W/A gain-loss convention still applies on top. */
+html[data-theme="matrix"] {
+  color-scheme: dark;
+  --bg: #020a02;
+  --surface: #041404;
+  --border: #0d421a;
+  --muted: #3dbb55;
+  --text: #00ff41;
+
+  --accent: #00ff41;
+  --accent-rgb: 0 255 65;
+  --on-accent: #020a02;  /* black text on phosphor green — terminal style */
+  --on-accent-negative: #7f1d1d;
+  --nav-bg: #031003;
+  --nav-hover: rgb(0 255 65 / 0.10);
+
+  --danger: #ff5252;
+}
+
+/* Tell the browser which UI colors NATIVE controls (date pickers, select
+   dropdown popups, number spinners, scrollbars) should use. Without this
+   they render with UA defaults (white) even on dark pages — which is why
+   form inputs were invisible in dark mode (light app text on white UA
+   backgrounds, or dark picker icons on dark fields). */
+html { color-scheme: light; }
+html[data-theme="dark"] { color-scheme: dark; }
+
+/* Safety net: every text-form control gets theme-aware text + surface
+   colors unless a component overrides it. Element selectors are the
+   weakest specificity, so component styles always win. */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+select,
+textarea {
+  color: var(--text);
+  background-color: var(--surface);
+}
+
+/* Asian convention: red = rising, green = falling */
+html[data-colors="asia"] {
+  --gain: #b91c1c;
+  --loss: #15803d;
+}
+html[data-theme="dark"][data-colors="asia"] {
+  --gain: #e57373;
+  --loss: #4caf7d;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  padding-left: var(--nav-offset);
+  transition: padding-left 0.15s ease;
+}
+
+/* ---- Sidebar layout templates: rail & collapsible-collapsed ----
+   GLOBAL on purpose: Angular scopes component styles, so html[data-layout=…]
+   selectors inside a component compile with a scope attribute on <html> —
+   which it never has — and silently never match. That was the "icon-only
+   sidebar clips the content" bug: the sidebar stayed 240px wide while the
+   page offset shrank to 64px, covering the main content. ThemeService
+   mirrors layout/nav state onto <html> data attributes exactly so plain
+   global CSS can react. Desktop-only — phones always get the full-width
+   on-demand drawer regardless of the stored layout preference.
+
+   The `pointer: fine` guard matters: a phone held in LANDSCAPE reports
+   900+ px of CSS width (915–952 on most flagships), which used to hand it
+   the desktop icon-only rail — the "icon-only sidebar broken on my phone"
+   bug. Coarse-pointer devices up to 1023px belong to the mobile drawer
+   block below instead. Touchscreen laptops are unaffected (their primary
+   pointer is fine). Keep this query in sync with the mobile block below,
+   the topbar component's mobile block, and its MOBILE_NAV_MQ constant. */
+@media (min-width: 900px) and (pointer: fine) {
+  html[data-layout="rail"] .sidebar,
+  html[data-layout="collapsible"][data-nav-collapsed="true"] .sidebar { width: 64px; }
+
+  html[data-layout="rail"] .nav-label,
+  html[data-layout="collapsible"][data-nav-collapsed="true"] .nav-label,
+  html[data-layout="rail"] .brand-name,
+  html[data-layout="collapsible"][data-nav-collapsed="true"] .brand-name { display: none; }
+
+  html[data-layout="rail"] .nav-item,
+  html[data-layout="rail"] .nav-sub,
+  html[data-layout="collapsible"][data-nav-collapsed="true"] .nav-item,
+  html[data-layout="collapsible"][data-nav-collapsed="true"] .nav-sub {
+    justify-content: center; padding-left: 0.4rem; padding-right: 0.4rem;
+  }
+
+  html[data-layout="rail"] .sub-menu,
+  html[data-layout="collapsible"][data-nav-collapsed="true"] .sub-menu { display: none; }
+  html[data-layout="rail"] .nav-section.flyout .sub-menu,
+  html[data-layout="collapsible"][data-nav-collapsed="true"] .nav-section.flyout .sub-menu {
+    display: block; position: absolute; left: 60px; top: 0; z-index: 90;
+    min-width: 210px; padding: 0.4rem;
+    background: var(--nav-bg); border: 1px solid var(--border); border-radius: 12px;
+    box-shadow: 0 10px 28px rgb(0 0 0 / 0.18);
+  }
+
+  /* Stacked footer buttons so nothing cramps at 64px */
+  html[data-layout="rail"] .sidebar-footer,
+  html[data-layout="collapsible"][data-nav-collapsed="true"] .sidebar-footer { padding: 0.5rem 0.45rem; }
+  html[data-layout="rail"] .ctrl-row,
+  html[data-layout="collapsible"][data-nav-collapsed="true"] .ctrl-row,
+  html[data-layout="rail"] .layout-picker,
+  html[data-layout="collapsible"][data-nav-collapsed="true"] .layout-picker {
+    flex-direction: column;
+  }
+}
+
+/* Mobile: the sidebar is an on-demand drawer — no page offset, no burger space.
+   Narrow viewports AND coarse-pointer (touch) devices up to tablet width, so
+   landscape phones get the drawer too — see the rail block's note above. */
+@media (max-width: 899px), (pointer: coarse) and (max-width: 1023px) {
+  body { padding-left: 0; }
+
+  /* Mobile data grids: every table becomes its own horizontal scroll container
+     so wide grids swipe INSIDE their card instead of pushing the whole page
+     sideways (which made page scrolling feel janky and clipped columns on
+     phones). overscroll-behavior stops the swipe from triggering browser
+     back-navigation gestures mid-scroll. */
+  table {
+    display: block;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+  }
+
+  /* Reserve a top row for the fixed burger menu so it never covers the page
+     title. Every page renders <main> directly after <app-topbar>, so this
+     one rule fixes all of them (pages without the topbar are unaffected). */
+  app-topbar + main { padding-top: 3.2rem; }
+}

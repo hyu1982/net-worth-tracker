@@ -1,0 +1,12 @@
+# Copy to cloudflared.yml and fill in your values — see DEPLOY.md.
+# The tunnel ID comes from: cloudflared tunnel create networth
+tunnel: YOUR-TUNNEL-ID-HERE
+credentials-file: C:\Users\YOU\.cloudflare\YOUR-TUNNEL-ID-HERE.json
+
+ingress:
+  # Single-jar mode (recommended): the jar serves site + API on 8080.
+  # Dev mode alternative: http://localhost:4200
+  - hostname: tracker.yourdomain.com
+    service: http://localhost:8080
+  # Required catch-all:
+  - service: http_status:404
