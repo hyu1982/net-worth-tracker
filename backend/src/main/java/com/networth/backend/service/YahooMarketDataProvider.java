@@ -33,7 +33,7 @@ public class YahooMarketDataProvider implements MarketDataProvider {
 
     /**
      * Bar timestamps MUST be converted to dates in the market's zone, not UTC.
-     * The nightly job runs at 8:30 PM ET — by then UTC has already rolled over
+     * The nightly job runs in the evening ET passes — by then UTC has already rolled over
      * to the NEXT day, and Yahoo's still-forming bars for 24h/late-settling
      * symbols (futures GC=F/SI=F, crypto, money-market funds) carry timestamps
      * inside that new UTC day. Labeling those bars with their UTC date stored

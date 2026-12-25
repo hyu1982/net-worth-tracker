@@ -85,7 +85,7 @@ import { AuthService } from '../../core/auth.service';
         <div class="feature">
           <span class="icon">📉</span>
           <h3>Every symbol, charted</h3>
-          <p>Stored daily closes for everything you hold or watch — holdings, flagged tickers and indices — charted from 1D to all-time. The nightly 8:30 PM refresh settles same-day closes automatically, with a Finnhub fallback when Yahoo lags.</p>
+          <p>Stored daily closes for everything you hold or watch — holdings, flagged tickers and indices — charted from 1D to all-time. The nightly after-close refresh (5:00 PM ET weekdays — 4:05 PM for Robinhood) settles same-day closes automatically, with a Finnhub fallback when Yahoo lags.</p>
         </div>
       </section>
 

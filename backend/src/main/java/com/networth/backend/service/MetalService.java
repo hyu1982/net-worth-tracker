@@ -35,7 +35,7 @@ import java.util.stream.Collectors;
 /**
  * Precious-metals ledger: line-item purchases and sales (mixed troy-oz/gram
  * units), average-cost basis, and realized/unrealized P&L. Prices come from
- * the same market-data pipeline as equities (daily 8:30 PM ET refresh).
+ * the same market-data pipeline as equities (nightly after-close ET refresh).
  * Metals count toward net worth at their current value (see
  * NetWorthService), and are excluded from the dashboard's "investment net
  * worth" figure.

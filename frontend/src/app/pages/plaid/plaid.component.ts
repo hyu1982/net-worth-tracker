@@ -49,7 +49,8 @@ interface RowResult {
         arrived from Plaid (the same processing a webhook would trigger).
         <strong>⟳ Sync all</strong> hits every connection at once; <strong>Sync investments</strong>
         refreshes investment/HSA balances and holdings only (banks untouched). The nightly
-        daily-sync job runs at 8:30 PM ET on weekdays.
+        daily-sync job runs at 5:00 PM ET on weekdays (Robinhood connections at 4:05 PM ET,
+        right after the close — their feed switches to extended-hours prices after the bell).
       </p>
 
       @if (syncMessage(); as msg) {
@@ -83,7 +84,7 @@ interface RowResult {
                         (click)="startRename(c)">✎</button>
               }
               <span class="muted small mono">…{{ shortTail(c.itemId) }}</span>
-              @if (c.dailySync) { <span class="pill">daily 8:30 PM</span> }
+              @if (c.dailySync) { <span class="pill">daily sync</span> }
               @if (c.consentExpiration; as exp) {
                 @if (consentDays(exp) < 0) {
                   <span class="pill consent-danger" title="Plaid access has expired — re-link this connection">⚠ expired</span>

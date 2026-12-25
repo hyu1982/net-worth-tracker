@@ -764,7 +764,7 @@ interface RangePortfolio {
 
         @if (holdings().length) {
           <p class="muted note">
-            Prices as of {{ latestPriceDate() || '—' }} · updated daily after market close (8:30 PM ET)
+            Prices as of {{ latestPriceDate() || '—' }} · updated daily after market close (5:00 PM ET)
             @if (actionError()) { <span class="error"> · {{ actionError() }}</span> }
           </p>
         }

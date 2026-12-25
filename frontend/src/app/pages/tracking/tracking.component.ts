@@ -28,7 +28,7 @@ import { AccountView, DailySyncSettings, FinnhubSettings, FinnhubTestResult, Pla
 
       <div class="card">
         <div class="section-head">
-          <h2>Daily automation — 8:30 PM ET, weekdays</h2>
+          <h2>Daily automation — 5:00 PM ET, weekdays (Robinhood: 4:05 PM)</h2>
         </div>
         <p class="muted small" style="margin: 0 0 0.4rem">
           Plaid investments sync — per connection (one batched call each; unchecked connections are skipped).
@@ -249,7 +249,7 @@ import { AccountView, DailySyncSettings, FinnhubSettings, FinnhubTestResult, Pla
           <p class="muted small">Nothing matches — link accounts, import holdings, or add indices first.</p>
         }
         <p class="muted small" style="margin-top: 0.75rem">
-          Changes apply immediately: the 8:30 PM daily refresh, “↻ Update prices”, and live snapshots
+          Changes apply immediately: the nightly 5 PM daily refresh, “↻ Update prices”, and live snapshots
           all skip unchecked symbols.
         </p>
       </div>

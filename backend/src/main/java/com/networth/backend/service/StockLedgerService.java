@@ -34,7 +34,7 @@ import java.util.stream.Collectors;
  * quantity, price, and a note. Derived figures (average cost, holdings,
  * realized/unrealized P&L) use the same formulas as the metals ledger, and
  * current prices come from the shared price history (Yahoo backfill when a
- * stock is added, daily 8:30 PM refresh keeps it current). Nothing here is
+ * stock is added, the nightly refresh keeps it current). Nothing here is
  * touched by Plaid syncs.
  */
 @Service

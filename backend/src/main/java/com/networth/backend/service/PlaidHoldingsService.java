@@ -456,7 +456,7 @@ public class PlaidHoldingsService {
 
     /**
      * Institutions stamp 24/7 instruments (crypto) with the UTC date: the
-     * nightly 8:30 PM ET run happens AFTER UTC has rolled to the next day,
+     * nightly ET runs happen AFTER UTC has rolled to the next day,
      * so Robinhood returns close_price_as_of = "tomorrow" holding the current
      * spot price. That price belongs to TODAY's ET session — clamp instead of
      * storing a phantom future-dated point (which became the "latest" price

@@ -696,8 +696,8 @@ public class MarketDataService {
 
     /**
      * Finnhub fallback for a same-day close (2026-12-22): Yahoo's chart feed
-     * often has no bar for the just-finished session at 8:30 PM ET, leaving
-     * the nightly refresh a day behind for stocks. When the provider's fetch
+     * often has no bar for the just-finished session in the early evening ET,
+     * leaving the nightly refresh a day behind for stocks. When the provider's fetch
      * has no point for `day`, a Finnhub quote stands in as the close — but
      * only past the guards in {@link #sameDayCloseGuard}. Returns the close,
      * or null when unavailable/not applicable. `rateLimited[0]` is set when

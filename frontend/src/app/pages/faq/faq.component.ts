@@ -433,7 +433,7 @@ import { AppTopbarComponent } from '../../core/topbar.component';
             syncs on weekdays), <strong>Yahoo Finance</strong> supplies historical prices,
             and an optional <strong>Finnhub</strong> key provides faster live quotes with
             automatic fallback to Yahoo — and doubles as a <strong>same-day close
-            source</strong> when Yahoo hasn't settled the day's bar at the 8:30 PM
+            source</strong> when Yahoo hasn't settled the day's bar at the 5 PM
             refresh (timestamp- and sanity-guarded, never persisted for crypto).
             Brokerage tax-lot CSV imports (e.g. Fidelity) bring in true cost basis.
           </p>

@@ -8,8 +8,8 @@ import { MetalLiveQuote, MetalView } from '../../core/models';
 
 /**
  * Precious-metals ledger: line-item purchases/sales in troy oz or grams,
- * average-cost basis, realized + unrealized P&L. Priced daily at 8:30 PM ET
- * like trading days. Current value counts toward net worth; metals are
+ * average-cost basis, realized + unrealized P&L. Priced daily in the nightly
+ * after-close refresh like trading days. Current value counts toward net worth; metals are
  * excluded from the dashboard's "investment net worth" figure.
  */
 @Component({
@@ -22,7 +22,7 @@ import { MetalLiveQuote, MetalView } from '../../core/models';
       <h1>Precious metals</h1>
       <p class="muted note">
         Line-item ledger — record each purchase and sale in troy oz or grams.
-        Cost basis uses average cost; P&amp;L updates with the daily 8:30 PM ET price refresh.
+        Cost basis uses average cost; P&amp;L updates with the nightly after-close price refresh.
         The current value of your holdings <strong>counts toward net worth</strong> (but is excluded
         from the dashboard's “investment net worth” figure).
         There is no file import for metals: track a metal first, then log each buy/sell on its card.

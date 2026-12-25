@@ -159,7 +159,7 @@ waiting for the daily sync. This app gates webhooks with a URL secret:
    calls — that's intentional.
 
 Note: webhooks require your server to be reachable from the internet over
-HTTPS. If it isn't (e.g. localhost only), skip webhooks — the 8:30 PM daily
+HTTPS. If it isn't (e.g. localhost only), skip webhooks — the nightly evening
 sync covers freshness fine.
 
 ### 5. Cost awareness

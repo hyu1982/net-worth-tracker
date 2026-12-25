@@ -1,6 +1,7 @@
 package com.networth.backend.dto;
 
-/** Daily automation settings (8:30 PM ET scheduler). Plaid sync is per-connection. */
+/** Daily automation settings (nightly ET scheduler — see HoldingsScheduler:
+ *  4:05 PM Robinhood, 5 PM main pass, 7/9 PM retries). Plaid sync is per-connection. */
 public final class SettingsDto {
 
     private SettingsDto() {}

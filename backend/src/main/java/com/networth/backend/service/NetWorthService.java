@@ -51,7 +51,7 @@ public class NetWorthService {
     }
 
     /** Record today's snapshot (total + investment net worth) for EVERY user.
-     *  Called by the nightly 8:30 PM job after the Plaid/price syncs so the
+     *  Called by the nightly 9 PM scheduler pass after the Plaid/price syncs so the
      *  dashboard history fills in without anyone visiting the page. Same
      *  per-user upsert as the visit-time path — idempotent. */
     @Transactional

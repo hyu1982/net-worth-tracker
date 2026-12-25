@@ -12,7 +12,7 @@ interface BenchMsg {
   error: boolean;
 }
 
-/** Master list of indices/symbols refreshed by the daily 8:30 PM job + live snapshots. */
+/** Master list of indices/symbols refreshed by the nightly 5 PM ET job + live snapshots. */
 @Component({
   selector: 'app-daily-check',
   imports: [AppTopbarComponent, CommonModule, FormsModule, RouterLink],
@@ -22,7 +22,7 @@ interface BenchMsg {
     <main>
       <h1>Daily check list</h1>
       <p class="muted note">
-        Checked after market close every trading day (8:30 PM ET) — these symbols plus everything you hold
+        Checked after market close every trading day (5:00 PM ET) — these symbols plus everything you hold
         in any account (Plaid investments are picked up automatically). Manage which symbols participate
         on the <a routerLink="/tracking">Tracking</a> page.
       </p>
@@ -95,7 +95,7 @@ interface BenchMsg {
           </tbody>
         </table>
         <p class="muted small-note">
-          Prices refresh daily at 8:30 PM ET. Adding an index backfills ~2 years of history immediately.
+          Prices refresh daily after market close (5:00 PM ET). Adding an index backfills ~2 years of history immediately.
         </p>
       </section>
     </main>
