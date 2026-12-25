@@ -119,6 +119,11 @@ public class HoldingService {
     public List<PerformanceView> performance(Long userId, LocalDate from, LocalDate to) {
         List<Account> accounts = accountRepo.findByUserId(userId).stream()
                 .filter(Account::isVisible)
+                // Crypto lives on the Crypto page — the /investments range and
+                // single-day performance must not include crypto-exchange
+                // accounts (same predicate as the dashboard/holdings views).
+                .filter(a -> !("crypto exchange".equals(a.getSubtype())
+                        || "Crypto".equalsIgnoreCase(a.getInvestmentCategory())))
                 .toList();
         if (accounts.isEmpty()) return List.of();
         Map<Long, Account> accountById = accounts.stream()

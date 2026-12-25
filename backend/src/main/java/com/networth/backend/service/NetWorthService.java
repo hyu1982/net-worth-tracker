@@ -30,6 +30,7 @@ public class NetWorthService {
     private final OtherAssetService otherAssetService;
     private final LedgerService ledgerService;
     private final MetalService metalService;
+    private final com.networth.backend.repo.AppUserRepository userRepo;
 
     public NetWorthService(AccountRepository accountRepo,
                            PlaidItemRepository itemRepo,
@@ -37,7 +38,8 @@ public class NetWorthService {
                            RealEstateService realEstateService,
                            OtherAssetService otherAssetService,
                            LedgerService ledgerService,
-                           MetalService metalService) {
+                           MetalService metalService,
+                           com.networth.backend.repo.AppUserRepository userRepo) {
         this.accountRepo = accountRepo;
         this.itemRepo = itemRepo;
         this.snapshotRepo = snapshotRepo;
@@ -45,6 +47,21 @@ public class NetWorthService {
         this.otherAssetService = otherAssetService;
         this.ledgerService = ledgerService;
         this.metalService = metalService;
+        this.userRepo = userRepo;
+    }
+
+    /** Record today's snapshot (total + investment net worth) for EVERY user.
+     *  Called by the nightly 8:30 PM job after the Plaid/price syncs so the
+     *  dashboard history fills in without anyone visiting the page. Same
+     *  per-user upsert as the visit-time path — idempotent. */
+    @Transactional
+    public int recordAllSnapshots() {
+        int count = 0;
+        for (AppUser user : userRepo.findAll()) {
+            summary(user);
+            count++;
+        }
+        return count;
     }
 
     /** Current totals; also upserts today's snapshot for the history chart. */
@@ -106,6 +123,7 @@ public class NetWorthService {
         snapshot.setTotalAssets(totalAssets);
         snapshot.setTotalLiabilities(liabilities);
         snapshot.setNetWorth(netWorth);
+        snapshot.setInvestmentNetWorth(investmentNetWorth);
         snapshotRepo.save(snapshot);
 
         return new Summary(totalAssets, liabilities, netWorth, investmentNetWorth);
@@ -120,7 +138,7 @@ public class NetWorthService {
 
     public List<Point> history(AppUser user) {
         return snapshotRepo.findByUserIdOrderBySnapshotDate(user.getId()).stream()
-                .map(s -> new Point(s.getSnapshotDate(), s.getNetWorth()))
+                .map(s -> new Point(s.getSnapshotDate(), s.getNetWorth(), s.getInvestmentNetWorth()))
                 .toList();
     }
 }

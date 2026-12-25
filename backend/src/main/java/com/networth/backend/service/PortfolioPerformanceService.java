@@ -75,6 +75,7 @@ public class PortfolioPerformanceService {
     public MoneyWeightedReport report(Long userId, LocalDate from, LocalDate to) {
         List<Account> accounts = accountRepo.findByUserId(userId).stream()
                 .filter(Account::isVisible)
+                .filter(a -> !isCryptoExchange(a)) // crypto lives on its own pages
                 .toList();
         Map<Long, Account> accountById = new HashMap<>();
         for (Account a : accounts) accountById.put(a.getId(), a);
@@ -163,6 +164,18 @@ public class PortfolioPerformanceService {
     }
 
     /**
+     * Standalone crypto-exchange accounts belong to the Crypto area: their
+     * valuations and flows are excluded from the INVESTMENTS growth/breakdown
+     * endpoints entirely (the Crypto page has its own /asset-daily series).
+     * Same rule as the frontend isCryptoAccount check and the dashboard's
+     * Investments-bucket split.
+     */
+    private static boolean isCryptoExchange(Account a) {
+        return "crypto exchange".equals(a.getSubtype())
+                || "Crypto".equalsIgnoreCase(a.getInvestmentCategory());
+    }
+
+    /**
      * The display calendar: Saturdays and Sundays are always skipped (stock
      * charts don't plot weekends — crypto weekend moves fold into Monday's
      * value via forward-fill), and weekdays only count when at least one
@@ -196,6 +209,7 @@ public class PortfolioPerformanceService {
     public DailyReport dailyReport(Long userId, LocalDate from, LocalDate to, Long accountId) {
         List<Account> accounts = accountRepo.findByUserId(userId).stream()
                 .filter(Account::isVisible)
+                .filter(a -> !isCryptoExchange(a)) // crypto lives on its own pages
                 .toList();
         if (accountId != null) {
             // Scope to one portfolio (ownership/visibility already enforced above)

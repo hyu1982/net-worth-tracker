@@ -98,6 +98,9 @@ export interface NetWorthSummary {
 export interface NetWorthPoint {
   date: string;
   netWorth: number;
+  /** Net worth excluding metals + crypto. Null on snapshots recorded before
+   *  the column existed (V43) — never reconstructed. */
+  investmentNetWorth?: number | null;
 }
 
 export interface HoldingLot {
@@ -291,6 +294,8 @@ export interface DailySyncSettings {
 
 export interface RetentionSettings {
   retentionDays: number;
+  /** Global sync-payload-log cap in days; 0 = keep everything (default). */
+  payloadDays: number;
 }
 
 export interface PruneResult {

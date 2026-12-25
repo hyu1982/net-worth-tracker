@@ -3,7 +3,7 @@ import { CommonModule } from '@angular/common';
 import { ApiService } from '../../core/api.service';
 import { AppTopbarComponent } from '../../core/topbar.component';
 import { RangeChipsComponent } from '../../core/range-chips.component';
-import { HoldingView } from '../../core/models';
+import { AccountView, HoldingView } from '../../core/models';
 
 interface SymbolAgg {
   symbol: string;
@@ -223,6 +223,12 @@ export class UnrealizedComponent {
 
   readonly holdings = signal<HoldingView[]>([]);
   readonly loadError = signal<string | null>(null);
+  private readonly accounts = signal<AccountView[]>([]);
+
+  /** True for standalone crypto-exchange accounts (they live on the Crypto page). */
+  private isCryptoAccount(a: { subtype?: string | null; investmentCategory?: string | null }): boolean {
+    return a.subtype === 'crypto exchange' || a.investmentCategory === 'Crypto';
+  }
   readonly rangePerf = signal<{ from: string; to: string; change: number; pct: number } | null>(null);
 
   onRangeChips(r: { from: string; to: string }): void {
@@ -305,9 +311,28 @@ export class UnrealizedComponent {
   });
 
   constructor() {
+    // Accounts load FIRST so the crypto filter can run (same pattern as the
+    // Investments overview): crypto-exchange positions belong on the Crypto
+    // page, not here — user decision 2026-12-24. The range chips already
+    // exclude crypto backend-side (HoldingService.performance).
+    this.api.accountsAll().subscribe({
+      next: (list) => {
+        this.accounts.set(list);
+        this.loadHoldings();
+      },
+      // If the account list fails, still show positions (unfiltered would be
+      // wrong — show none rather than leak crypto): load nothing on error.
+      error: () => this.loadError.set('Could not load accounts.'),
+    });
+  }
+
+  private loadHoldings(): void {
+    const cryptoIds = new Set(
+      this.accounts().filter((a) => this.isCryptoAccount(a)).map((a) => a.id),
+    );
     this.api.holdings().subscribe({
       next: (list) => {
-        this.holdings.set(list);
+        this.holdings.set(cryptoIds.size ? list.filter((h) => !cryptoIds.has(h.accountId)) : list);
         this.loadError.set(null);
       },
       error: () => this.loadError.set('Could not load positions.'),

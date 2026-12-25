@@ -18,5 +18,7 @@ public final class NetWorthDto {
             BigDecimal netWorth,
             BigDecimal investmentNetWorth) {}
 
-    public record Point(LocalDate date, BigDecimal netWorth) {}
+    /** One history point. `investmentNetWorth` (net worth minus metals and
+     *  crypto) is null on snapshots recorded before V43 — never backfilled. */
+    public record Point(LocalDate date, BigDecimal netWorth, BigDecimal investmentNetWorth) {}
 }

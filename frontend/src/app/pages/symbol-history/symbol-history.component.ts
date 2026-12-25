@@ -17,19 +17,25 @@ import { PricePoint, TrackingItem } from '../../core/models';
 
 Chart.register(LineController, LineElement, PointElement, LinearScale, CategoryScale, Tooltip, Filler);
 
-/** Preset windows — deliberately capped at 60 days (user request 2026-12-20);
- *  anything longer goes through the Custom range. */
+/** Preset range windows (user request 2026-12-22 — replaced the old 7/14/30/60-day
+ *  set): 1D, 1W, 1M, 3M, 6M, YTD, 1Y, 5Y, All. Anything else goes through the
+ *  Custom range. */
 const PRESETS = [
-  { value: '7', label: 'Last 7 days', days: 7 },
-  { value: '14', label: 'Last 14 days', days: 14 },
-  { value: '30', label: 'Last 30 days', days: 30 },
-  { value: '60', label: 'Last 60 days', days: 60 },
+  { value: '1D', label: '1D' },
+  { value: '1W', label: '1W' },
+  { value: '1M', label: '1M' },
+  { value: '3M', label: '3M' },
+  { value: '6M', label: '6M' },
+  { value: 'YTD', label: 'YTD' },
+  { value: '1Y', label: '1Y' },
+  { value: '5Y', label: '5Y' },
+  { value: 'ALL', label: 'All' },
 ];
 
 /**
  * Symbol price history: stored daily closes for the tracked universe
  * (holdings, flagged tickers, benchmarks), charted over a preset window
- * (max 60 days) or a user-chosen custom date range. Read-only view of
+ * (1D…All) or a user-chosen custom date range. Read-only view of
  * holding_price_history — never triggers a backfill.
  */
 @Component({
@@ -42,8 +48,8 @@ const PRESETS = [
       <h1>Symbol price history</h1>
       <p class="muted note">
         Stored daily closes for the symbols this app tracks — held positions, tickers
-        flagged on Tracking, and benchmark indices. Pick a preset window (capped at 60
-        days) or switch to a custom date range. Prices are read from the stored history
+        flagged on Tracking, and benchmark indices. Pick a preset window (1D through
+        All) or switch to a custom date range. Prices are read from the stored history
         (provider backfill plus daily refreshes); nothing here triggers a new fetch.
       </p>
 
@@ -161,7 +167,7 @@ export class SymbolHistoryComponent implements AfterViewInit, OnDestroy {
 
   readonly symbols = signal<TrackingItem[]>([]);
   readonly symbolId = signal<number | null>(null);
-  readonly rangeKey = signal('30');
+  readonly rangeKey = signal('1M');
   readonly from = signal('');
   readonly to = signal('');
   readonly points = signal<PricePoint[]>([]);
@@ -188,7 +194,7 @@ export class SymbolHistoryComponent implements AfterViewInit, OnDestroy {
           .sort((a, b) => (a.symbol ?? '').localeCompare(b.symbol ?? ''));
         this.symbols.set(withSym);
         this.symbolId.set(withSym.length ? withSym[0].id : null);
-        const r = this.presetRange(30);
+        const r = this.presetRange('1M');
         this.from.set(r.from);
         this.to.set(r.to);
         this.load();
@@ -245,7 +251,7 @@ export class SymbolHistoryComponent implements AfterViewInit, OnDestroy {
   pickRange(key: string): void {
     this.rangeKey.set(key);
     if (key === 'custom' && (!this.from() || !this.to())) {
-      const r = this.presetRange(30);
+      const r = this.presetRange('1M');
       this.from.set(r.from);
       this.to.set(r.to);
     }
@@ -264,14 +270,43 @@ export class SymbolHistoryComponent implements AfterViewInit, OnDestroy {
 
   private currentRange(): { from: string; to: string } {
     if (this.rangeKey() === 'custom') return { from: this.from(), to: this.to() };
-    const p = PRESETS.find((x) => x.value === this.rangeKey());
-    return this.presetRange(p ? p.days : 30);
+    return this.presetRange(this.rangeKey());
   }
 
-  private presetRange(days: number): { from: string; to: string } {
+  /** From/to for a preset key. Month-based steps clamp to the 1st first so
+   *  e.g. Mar 31 − 1M can't overflow into Mar 3. */
+  private presetRange(key: string): { from: string; to: string } {
     const to = new Date();
     const from = new Date();
-    from.setDate(from.getDate() - (days - 1));
+    switch (key) {
+      case '1D':
+        break; // today only
+      case '1W':
+        from.setDate(from.getDate() - 6); // 7 days incl. today
+        break;
+      case '1M':
+      case '3M':
+      case '6M': {
+        const months = key === '1M' ? 1 : key === '3M' ? 3 : 6;
+        from.setDate(1);
+        from.setMonth(from.getMonth() - months);
+        break;
+      }
+      case 'YTD':
+        return { from: `${to.getFullYear()}-01-01`, to: this.iso(to) };
+      case '1Y':
+      case '5Y': {
+        const years = key === '1Y' ? 1 : 5;
+        from.setDate(1);
+        from.setFullYear(from.getFullYear() - years);
+        break;
+      }
+      case 'ALL':
+        return { from: '2000-01-01', to: this.iso(to) };
+      default: // unknown key — behave like 1M
+        from.setDate(1);
+        from.setMonth(from.getMonth() - 1);
+    }
     return { from: this.iso(from), to: this.iso(to) };
   }
 
@@ -346,6 +381,11 @@ export class SymbolHistoryComponent implements AfterViewInit, OnDestroy {
               callback: (value) =>
                 '$' + Number(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
             },
+          },
+          x: {
+            // Long ranges (1Y/5Y/All) hold 250-6000+ daily points — cap the
+            // date labels so they never crowd into each other.
+            ticks: { maxTicksLimit: 8, maxRotation: 0, autoSkip: true },
           },
         },
       },

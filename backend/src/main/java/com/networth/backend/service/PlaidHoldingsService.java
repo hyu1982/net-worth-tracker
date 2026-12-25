@@ -39,6 +39,14 @@ public class PlaidHoldingsService {
     private static final Logger log = LoggerFactory.getLogger(PlaidHoldingsService.class);
     private static final Set<String> INVESTMENT_TYPES = Set.of("investment", "broker");
 
+    /**
+     * Price equality band for the "institution feed echoes the official
+     * close" detection — half a cent, so only cent-identical quotes count as
+     * an echo (a genuinely different quote, even by $0.01, keeps the
+     * newer-date rule).
+     */
+    static final BigDecimal PRICE_ECHO_TOLERANCE = new BigDecimal("0.005");
+
     private final RestClient http;
     private final PlaidProperties props;
     private final PlaidItemRepository itemRepo;
@@ -144,6 +152,7 @@ public class PlaidHoldingsService {
     @Transactional
     public int applyPayload(PlaidItem item, InvestmentsHoldingsResponse resp) {
         Map<String, Security> securitiesByKey = new HashMap<>();
+        Map<String, PlaidSecurity> plaidSecByKey = new HashMap<>();
         if (resp.securities() != null) {
             for (PlaidSecurity ps : resp.securities()) {
                 if (ps.securityId() == null) continue;
@@ -167,6 +176,7 @@ public class PlaidHoldingsService {
                 recordPricePoint(s, ps.closePrice() != null ? BigDecimal.valueOf(ps.closePrice()) : null,
                         parseDate(ps.closePriceAsOf()));
                 securitiesByKey.put(ps.securityId(), s);
+                plaidSecByKey.put(ps.securityId(), ps);
             }
         }
 
@@ -213,20 +223,81 @@ public class PlaidHoldingsService {
             // from the user's cost-basis CSV uploads (Fidelity provides none
             // through Plaid), and the position is lot-driven by design.
             if (!manualRow && ph.costBasis() != null) h.setCostBasis(BigDecimal.valueOf(ph.costBasis()));
-            if (ph.institutionPrice() != null) h.setPrice(BigDecimal.valueOf(ph.institutionPrice()));
-            if (ph.priceAsOf() != null) {
-                try {
-                    h.setPriceAsOf(LocalDate.parse(ph.priceAsOf()));
-                } catch (Exception ignored) {
+            // Price selection: Plaid reports TWO prices per position and they
+            // can disagree badly. holding.institution_price is the
+            // institution's feed quote — for Fidelity 401(k)s that turned out
+            // to be a STALE recordkeeping price (verified 2026-12-22: exactly
+            // the prior Friday's close, mislabeled with today's date; the same
+            // stale feed drives Plaid's balance endpoint). security.close_price
+            // is the official market close for close_price_as_of — it matches
+            // the institution's website and other institutions' quotes.
+            // Rule: take the NEWER of the two; on equal dates — or when the
+            // institution feed is merely ECHOING the official close — prefer
+            // the security close. The echo case matters (verified 2026-12-24):
+            // Fidelity stamps the PRIOR session's close with today's date
+            // (institution_price == close_price to the cent while
+            // close_price_as_of carries the real date). Trusting the newer
+            // date there mislabels a stale price as fresh; when the prices are
+            // equal within half a cent, close_price_as_of IS the price's real
+            // date, so it wins.
+            PlaidSecurity ps = plaidSecByKey.get(ph.securityId());
+            BigDecimal instPx = ph.institutionPrice() != null ? BigDecimal.valueOf(ph.institutionPrice()) : null;
+            LocalDate instDate = parseClampedDate(ph.priceAsOf());
+            BigDecimal closePx = ps != null && ps.closePrice() != null ? BigDecimal.valueOf(ps.closePrice()) : null;
+            LocalDate closeDate = ps != null ? parseClampedDate(ps.closePriceAsOf()) : null;
+            boolean useClose = selectsClosePrice(instPx, closePx, instDate, closeDate);
+            BigDecimal px = useClose ? closePx : instPx;
+            LocalDate pxDate = useClose ? closeDate : instDate;
+            // Lagging-feed echo (Wells Fargo, verified 2026-12-24): the
+            // institution price can be an OLDER session's close mislabeled
+            // with a fresh date — and the close-price check above can't see
+            // it once the official close has moved on (Wells' feed returned
+            // the 12/22 close stamped 12/24 while the real 12/23 and 12/24
+            // closes were different). If the chosen price matches a stored
+            // close from a recent earlier session to the cent, the stamp is
+            // lying — date the position with the day the price belongs to.
+            if (!useClose && instPx != null && instDate != null) {
+                LocalDate realDay = matchEchoDay(
+                        historyRepo.findTop8BySecurityIdAndPriceDateLessThanOrderByPriceDateDesc(
+                                sec.getId(), instDate),
+                        instPx, instDate);
+                if (realDay != null) {
+                    log.info("Institution price for security {} matches the stored close of {} — "
+                            + "feed stamped it {}; using the price's real date",
+                            ph.securityId(), realDay, instDate);
+                    pxDate = realDay;
                 }
             }
+            // Stale-quote guard (user decision 2026-12-24): Plaid's
+            // investment feeds are unreliable at posting time (Fidelity
+            // echoes a stale close, Wells lags two sessions — both verified
+            // 2026-12-24) but its QUANTITIES are correct. Whenever the
+            // stored history holds a NEWER price point than anything Plaid
+            // just returned — e.g. a payload replayed after a market-data
+            // refresh, or an out-of-order sync — the Plaid quote is stale:
+            // price the position from the newer stored close. (In the normal
+            // nightly order Plaid syncs first, so this rarely fires here;
+            // MarketDataService.refreshHoldingPrices does the routine
+            // Yahoo discrepancy correction right after.) Plaid still owns
+            // quantity, cost basis and tax lots.
+            HoldingPriceHistory newer = historyRepo
+                    .findFirstBySecurityIdOrderByPriceDateDesc(sec.getId()).orElse(null);
+            if (newer != null && newer.getPrice() != null
+                    && (pxDate == null || newer.getPriceDate().isAfter(pxDate))) {
+                log.info("Plaid price for security {} is stale ({} @ {}) — using the newer stored close {} @ {}",
+                        ph.securityId(), px, pxDate, newer.getPrice(), newer.getPriceDate());
+                px = newer.getPrice();
+                pxDate = newer.getPriceDate();
+            }
+            if (px != null) h.setPrice(px);
+            if (pxDate != null) h.setPriceAsOf(pxDate);
             h.setUpdatedAt(Instant.now());
             holdingRepo.save(h);
 
             // Record one price point per security per trading day.
             // Plaid's price_as_of IS the trading day, so this is idempotent
             // and naturally skips weekends/holidays.
-            recordPricePoint(sec, h.getPrice(), h.getPriceAsOf());
+            recordPricePoint(sec, px != null ? px : h.getPrice(), pxDate != null ? pxDate : h.getPriceAsOf());
 
             // Purchase lots (Plaid "tax_lots"): the per-purchase date/qty/price
             // history — powers "when did I buy this" on the investments page.
@@ -308,11 +379,92 @@ public class PlaidHoldingsService {
                 .orElse(null);
     }
 
+    /**
+     * Pure price/date selection between Plaid's two per-position quotes:
+     * holding.institution_price (+ institution_price_as_of) vs
+     * security.close_price (+ close_price_as_of).
+     *
+     * True when the CLOSE should be used:
+     *  - there is a close and NO institution price, or
+     *  - the institution price merely ECHOES the close (equal within
+     *    {@link #PRICE_ECHO_TOLERANCE}) — the feed's as-of date is not
+     *    trustworthy in that case (Fidelity mislabels a stale close with
+     *    today's date), so the close's real date wins, or
+     *  - the close is dated NEWER than the institution quote (equal dates
+     *    prefer the close — market close beats a lagging feed quote).
+     */
+    static boolean selectsClosePrice(BigDecimal instPx, BigDecimal closePx,
+                                     LocalDate instDate, LocalDate closeDate) {
+        if (closePx == null) return false;
+        if (instPx == null) return true;
+        boolean echo = instPx.subtract(closePx).abs().compareTo(PRICE_ECHO_TOLERANCE) <= 0;
+        if (echo) return true;
+        return closeDate != null && (instDate == null || !closeDate.isBefore(instDate));
+    }
+
+    /**
+     * How far back a lagging institution feed's echo can be and still be
+     * recognized (Wells' feed lagged 2 sessions; a week is generous).
+     * Prices that only match an OLDER close are believed at their stamp.
+     */
+    static final int FEED_ECHO_LOOKBACK_DAYS = 7;
+
+    /**
+     * Match band for the history-echo check — a fraction of a cent, far
+     * tighter than {@link #PRICE_ECHO_TOLERANCE}. Lagging feeds copy a close
+     * verbatim (Fidelity/Wells echoes were cent-identical), while a GENUINE
+     * low-priced quote can land within half a cent of an older close by pure
+     * chance (Robinhood NLY 18.155 vs the 18.16 close of 12/22 — verified
+     * 2026-12-24). This band absorbs float-representation noise without
+     * re-dating real quotes.
+     */
+    static final BigDecimal FEED_ECHO_MATCH_TOLERANCE = new BigDecimal("0.0005");
+
+    /**
+     * The day an institution price actually belongs to when the feed lags:
+     * the NEWEST stored close strictly before the (untrusted) stamped date
+     * that matches the price to within {@link #FEED_ECHO_MATCH_TOLERANCE}.
+     * `recent` is newest-first; anything older than
+     * FEED_ECHO_LOOKBACK_DAYS before the stamp is ignored. Null when no
+     * recent close matches — the feed's stamp is believed.
+     */
+    static LocalDate matchEchoDay(List<HoldingPriceHistory> recent,
+                                  BigDecimal instPx, LocalDate stampedDate) {
+        LocalDate cutoff = stampedDate.minusDays(FEED_ECHO_LOOKBACK_DAYS);
+        for (HoldingPriceHistory h : recent) {
+            if (h.getPrice() == null || h.getPriceDate() == null) continue;
+            if (h.getPriceDate().isBefore(cutoff)) continue;
+            if (h.getPrice().subtract(instPx).abs().compareTo(FEED_ECHO_MATCH_TOLERANCE) <= 0) {
+                return h.getPriceDate();
+            }
+        }
+        return null;
+    }
+
     private static String firstNonBlank(String... values) {
         for (String v : values) {
             if (v != null && !v.isBlank()) return v;
         }
         return null;
+    }
+
+    /** Parse an ISO date and clamp a future date to today (see clampFutureDate). */
+    private static LocalDate parseClampedDate(String iso) {
+        LocalDate d = parseDate(iso);
+        return d != null ? clampFutureDate(d) : null;
+    }
+
+    /**
+     * Institutions stamp 24/7 instruments (crypto) with the UTC date: the
+     * nightly 8:30 PM ET run happens AFTER UTC has rolled to the next day,
+     * so Robinhood returns close_price_as_of = "tomorrow" holding the current
+     * spot price. That price belongs to TODAY's ET session — clamp instead of
+     * storing a phantom future-dated point (which became the "latest" price
+     * and corrupted day-change and charts).
+     */
+    private static LocalDate clampFutureDate(LocalDate date) {
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("America/New_York"));
+        return date.isAfter(today) ? today : date;
     }
 
     private static LocalDate parseDate(String iso) {
@@ -328,19 +480,20 @@ public class PlaidHoldingsService {
     /** Upsert one (security, date) price point — idempotent, skips invalid input. */
     private void recordPricePoint(Security sec, BigDecimal price, LocalDate date) {
         if (sec == null || price == null || price.signum() <= 0 || date == null) return;
+        final LocalDate day = clampFutureDate(date);
         try {
             HoldingPriceHistory php = historyRepo
-                    .findBySecurityIdAndPriceDate(sec.getId(), date)
+                    .findBySecurityIdAndPriceDate(sec.getId(), day)
                     .orElseGet(() -> {
                         HoldingPriceHistory np = new HoldingPriceHistory();
                         np.setSecurityId(sec.getId());
-                        np.setPriceDate(date);
+                        np.setPriceDate(day);
                         return np;
                     });
             php.setPrice(price);
             historyRepo.save(php);
         } catch (Exception e) {
-            log.warn("Could not record price point for security {} on {}: {}", sec.getId(), date, e.getMessage());
+            log.warn("Could not record price point for security {} on {}: {}", sec.getId(), day, e.getMessage());
         }
     }
 

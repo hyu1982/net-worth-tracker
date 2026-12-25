@@ -13,6 +13,7 @@ import java.net.URI;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -29,6 +30,17 @@ import java.util.Map;
 public class YahooMarketDataProvider implements MarketDataProvider {
 
     private static final Logger log = LoggerFactory.getLogger(YahooMarketDataProvider.class);
+
+    /**
+     * Bar timestamps MUST be converted to dates in the market's zone, not UTC.
+     * The nightly job runs at 8:30 PM ET — by then UTC has already rolled over
+     * to the NEXT day, and Yahoo's still-forming bars for 24h/late-settling
+     * symbols (futures GC=F/SI=F, crypto, money-market funds) carry timestamps
+     * inside that new UTC day. Labeling those bars with their UTC date stored
+     * them as phantom FUTURE-dated price points at live intraday values,
+     * corrupting day-change and charts. In ET they land on the correct day.
+     */
+    private static final ZoneId MARKET_ZONE = ZoneId.of("America/New_York");
 
     private final RestClient http;
     private final ObjectMapper mapper;
@@ -93,8 +105,26 @@ public class YahooMarketDataProvider implements MarketDataProvider {
                 Long ts = timestamps.get(i);
                 BigDecimal close = closes.get(i);
                 if (ts == null || close == null) continue;
-                prices.add(new PricePoint(
-                        Instant.ofEpochSecond(ts).atZone(ZoneOffset.UTC).toLocalDate(), close));
+                LocalDate date = Instant.ofEpochSecond(ts).atZone(MARKET_ZONE).toLocalDate();
+                if (date.isAfter(to)) continue; // never store a bar dated past the requested window
+                prices.add(new PricePoint(date, close));
+            }
+        }
+
+        // Same-day close fallback: Yahoo's chart leaves the CURRENT day's bar
+        // close=null until the next morning (verified 2026-12-22 — the 8:30 PM
+        // nightly run got nothing for stocks/ETFs that night). The same
+        // response's meta carries the official 4:00 PM close (regularMarketPrice
+        // at regularMarketTime). Use it when no bar for `to` made it in and the
+        // meta timestamp is at/after the close on that exact day — weekends and
+        // holidays (meta from an earlier day) are naturally skipped.
+        boolean hasToBar = !prices.isEmpty() && prices.get(prices.size() - 1).date().equals(to);
+        Meta meta = result.meta();
+        if (!hasToBar && meta != null && meta.regularMarketPrice() != null && meta.regularMarketTime() != null) {
+            java.time.ZonedDateTime mkt = Instant.ofEpochSecond(meta.regularMarketTime()).atZone(MARKET_ZONE);
+            if (mkt.toLocalDate().equals(to)
+                    && !mkt.toLocalTime().isBefore(java.time.LocalTime.of(16, 0))) {
+                prices.add(new PricePoint(to, BigDecimal.valueOf(meta.regularMarketPrice())));
             }
         }
 
@@ -104,7 +134,7 @@ public class YahooMarketDataProvider implements MarketDataProvider {
                 DividendEvent ev = entry.getValue();
                 if (ev == null || ev.amount() == null || ev.date() == null) continue;
                 dividends.add(new DividendPoint(
-                        Instant.ofEpochSecond(ev.date()).atZone(ZoneOffset.UTC).toLocalDate(),
+                        Instant.ofEpochSecond(ev.date()).atZone(MARKET_ZONE).toLocalDate(),
                         BigDecimal.valueOf(ev.amount())));
             }
         }
@@ -116,7 +146,7 @@ public class YahooMarketDataProvider implements MarketDataProvider {
                 if (ev == null || ev.date() == null
                         || ev.numerator() == null || ev.denominator() == null) continue;
                 splits.add(new SplitPoint(
-                        Instant.ofEpochSecond(ev.date()).atZone(ZoneOffset.UTC).toLocalDate(),
+                        Instant.ofEpochSecond(ev.date()).atZone(MARKET_ZONE).toLocalDate(),
                         BigDecimal.valueOf(ev.numerator()),
                         BigDecimal.valueOf(ev.denominator()),
                         ev.splitRatio()));

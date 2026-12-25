@@ -91,7 +91,15 @@ public final class PlaidDto {
             String name,
             @JsonProperty("merchant_name") String merchantName,
             java.util.List<String> category,
-            Boolean pending) {}
+            Boolean pending,
+            /**
+             * For a POSTED transaction that settles an earlier pending one,
+             * the pending transaction's id. Some institutions (Robinhood
+             * credit-card payments) hand pending -> posted over this way and
+             * send NO `removed` update, so the app must drop the stale
+             * pending row itself or the payment shows twice.
+             */
+            @JsonProperty("pending_transaction_id") String pendingTransactionId) {}
 
     public record TransactionsGetResponse(java.util.List<PlaidTransaction> transactions) {}
 

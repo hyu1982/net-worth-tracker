@@ -101,10 +101,25 @@ interface AccountGroup {
       <!-- Link/sync buttons live on the Plaid Sync page now -->
 
       <section class="chart-card">
-        <h2>History</h2>
+        <div class="history-head">
+          <h2>History</h2>
+          <div class="history-toggle" role="group" aria-label="History series">
+            <button type="button" [class.on]="historyMode() === 'investments'"
+                    (click)="setHistoryMode('investments')">Investments</button>
+            <button type="button" [class.on]="historyMode() === 'total'"
+                    (click)="setHistoryMode('total')">Total net worth</button>
+          </div>
+        </div>
         <div class="chart-wrap"><canvas #chartCanvas></canvas></div>
         @if (!history().length) {
           <p class="muted">Your net worth history will appear here as snapshots accumulate.</p>
+        }
+        @if (history().length && historyMode() === 'investments' && !historyHasInvestmentPoints()) {
+          <p class="muted small-note">
+            Investment-net-worth points start being recorded from the next dashboard
+            visit — earlier snapshots only stored the total, and history is never
+            reconstructed after the fact.
+          </p>
         }
         <p class="estimate-note">
           ⚠️ <strong>Estimates, not statements</strong> — each point is a snapshot of
@@ -274,6 +289,23 @@ interface AccountGroup {
     }
     .estimate-note.top { margin-top: -0.9rem; }
     .chart-card .estimate-note { margin: 0.75rem 0 0; }
+    /* History chart header: title + Investments/Total segmented toggle */
+    .history-head {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 1rem; flex-wrap: wrap; margin-bottom: 0.5rem;
+    }
+    .history-head h2 { margin: 0; }
+    .history-toggle { display: flex; gap: 0.35rem; }
+    .history-toggle button {
+      padding: 0.3rem 0.8rem; border: 1px solid var(--border); border-radius: 999px;
+      background: none; color: var(--muted); font-size: 0.78rem; cursor: pointer;
+    }
+    .history-toggle button:hover { border-color: var(--accent); color: var(--accent); }
+    .history-toggle button.on {
+      background: var(--accent); border-color: var(--accent);
+      color: var(--on-accent); font-weight: 600;
+    }
+    .small-note { font-size: 0.78rem; }
     .value.negative, .amount.negative, .subtotal.negative { color: var(--loss); }
     .card.highlight .value.negative { color: var(--on-accent-negative); }
     .actions { display: flex; align-items: center; gap: 0.75rem; margin: 1.5rem 0; }
@@ -773,6 +805,20 @@ export class DashboardComponent implements AfterViewInit, OnDestroy {
   /** Rolling window for the history chart (days, inclusive of today). */
   private static readonly HISTORY_DAYS = 14;
 
+  /** History chart series — investments first (user priority), total on toggle. */
+  readonly historyMode = signal<'investments' | 'total'>('investments');
+
+  setHistoryMode(mode: 'investments' | 'total'): void {
+    if (this.historyMode() === mode) return;
+    this.historyMode.set(mode);
+    this.renderChart();
+  }
+
+  /** True once at least one snapshot carries an investment-net-worth value. */
+  historyHasInvestmentPoints = computed(
+    () => this.history().some((p) => p.investmentNetWorth !== null && p.investmentNetWorth !== undefined),
+  );
+
   private renderChart(): void {
     const canvas = this.chartCanvas()?.nativeElement;
     if (!canvas) return;
@@ -781,7 +827,15 @@ export class DashboardComponent implements AfterViewInit, OnDestroy {
     // snapshot placed on its day. Days without a snapshot are null and the
     // line spans them (spanGaps), so the chart always covers 14 days and
     // stale points age out of the window on their own.
-    const byDate = new Map(this.history().map((p) => [p.date, p.netWorth]));
+    // Investments mode plots the investment-net-worth series (null on old
+    // snapshots — they simply don't draw a point).
+    const investments = this.historyMode() === 'investments';
+    const byDate = new Map(
+      this.history().map((p) => [
+        p.date,
+        investments ? (p.investmentNetWorth ?? null) : p.netWorth,
+      ]),
+    );
     const labels: string[] = [];
     const values: (number | null)[] = [];
     const now = new Date();
@@ -796,7 +850,7 @@ export class DashboardComponent implements AfterViewInit, OnDestroy {
       labels,
       datasets: [
         {
-          label: 'Net worth',
+          label: investments ? 'Investment net worth' : 'Net worth',
           data: values,
           spanGaps: true,
           borderColor: this.theme.accentColor(),

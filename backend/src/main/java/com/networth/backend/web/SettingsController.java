@@ -59,25 +59,40 @@ public class SettingsController {
 
     @GetMapping("/retention")
     public RetentionSettings retentionSettings(@AuthenticationPrincipal String email) {
-        return new RetentionSettings(settings.retentionDays(userId(email)));
+        return new RetentionSettings(settings.retentionDays(userId(email)),
+                settings.retentionPayloadDays());
     }
 
     @PutMapping("/retention")
     public RetentionSettings updateRetention(@AuthenticationPrincipal String email,
                                              @RequestBody UpdateRetentionRequest request) {
-        int days = request.retentionDays() == null ? 0 : request.retentionDays();
-        if (days != 0 && (days < 1 || days > 3650)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "retentionDays must be 0 (off) or between 1 and 3650");
+        if (request.retentionDays() != null) {
+            int days = request.retentionDays();
+            if (days != 0 && (days < 1 || days > 3650)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "retentionDays must be 0 (off) or between 1 and 3650");
+            }
+            settings.setRetentionDays(userId(email), days);
         }
-        settings.setRetentionDays(userId(email), days);
-        return new RetentionSettings(days);
+        if (request.payloadDays() != null) {
+            int pd = request.payloadDays();
+            if (pd != 0 && (pd < 1 || pd > 3650)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "payloadDays must be 0 (keep everything) or between 1 and 3650");
+            }
+            settings.setRetentionPayloadDays(pd);
+        }
+        return new RetentionSettings(settings.retentionDays(userId(email)),
+                settings.retentionPayloadDays());
     }
 
-    /** Run the retention cleanup immediately for the calling user. */
+    /** Run the retention cleanup immediately. Optional payloadDays overrides
+     *  the configured payload-log cutoff for this one run (explicit
+     *  on-demand cleanup while the automatic setting stays at 0 = keep). */
     @PostMapping("/retention/prune")
-    public PruneResult pruneNow(@AuthenticationPrincipal String email) {
-        return retention.pruneNow(userId(email));
+    public PruneResult pruneNow(@AuthenticationPrincipal String email,
+                                @RequestParam(required = false) Integer payloadDays) {
+        return retention.pruneNow(userId(email), payloadDays);
     }
 
     // ---- market data: Finnhub live-quote key (global instance setting) ----

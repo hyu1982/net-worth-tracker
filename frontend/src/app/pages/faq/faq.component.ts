@@ -46,18 +46,25 @@ import { AppTopbarComponent } from '../../core/topbar.component';
             switch), included Other Assets, and included Ledger books. Liabilities
             are credit, loan, and student accounts. The dashboard also shows an
             <strong>investment net worth</strong> — net worth excluding precious
-            metals and crypto-exchange accounts. A snapshot is recorded whenever
-            the dashboard loads, so the history chart builds one point per day
-            you visit.
+            metals and crypto-exchange accounts. Snapshots are recorded
+            <strong>automatically every weekday night</strong> (right after the
+            8:30 PM sync, once balances and prices are fresh) and again whenever
+            the dashboard loads — the history chart builds a point per trading
+            day with no visits required.
           </p>
           <p class="q">How does data stay fresh?</p>
           <p class="a">
             A built-in scheduler runs every weekday at 8:30 PM ET (after US market
             close, once institutions have posted end-of-day prices): it syncs your
-            Plaid investments and refreshes Yahoo prices, dividends, and splits for
-            tracked symbols. You can also sync manually from the Plaid Sync page
-            at any time. The job only runs while the backend is running — if the
-            app was off at 8:30 PM, use the manual buttons there.
+            Plaid investments, refreshes Yahoo prices, dividends, and splits for
+            tracked symbols, and finishes by recording the night's net-worth
+            snapshots (total and investment). When Yahoo hasn't posted a same-day
+            bar yet, an official <strong>Finnhub close fills the gap</strong> (when
+            you've saved an API key on the Tracking page) — guarded against stale
+            or junk quotes, so a missing Yahoo bar never leaves you a day behind.
+            You can also sync manually from the Plaid Sync page at any time. The
+            job only runs while the backend is running — if the app was off at
+            8:30 PM, use the manual buttons there.
           </p>
           <p class="q">Where do I change how things look?</p>
           <p class="a">
@@ -105,6 +112,14 @@ import { AppTopbarComponent } from '../../core/topbar.component';
             <strong>Sync investments</strong> refreshes only investment/HSA balances
             and holdings (banks untouched).
           </p>
+          <p class="q">Investments or Total — which history am I looking at?</p>
+          <p class="a">
+            The history chart opens on <strong>investment net worth</strong> (the
+            Investments | Total pill toggle switches between the two series).
+            Investment net worth tracks your portfolios without the metals and
+            crypto noise; Total is the everything number. Both are snapshotted
+            automatically each weekday night.
+          </p>
           <p class="q">Can I rename or re-categorize accounts?</p>
           <p class="a">
             Yes — ✏️ renames, and the dropdowns set the display group and the
@@ -151,7 +166,10 @@ import { AppTopbarComponent } from '../../core/topbar.component';
           <p><strong>Overview</strong> — positions grouped by account with expandable
             purchase lots (▸): add/edit/delete lots, see cost basis. Sortable columns
             including Day change and Day P&amp;L, total gain/loss, and pending trades
-            settling from recent activity.</p>
+            settling from recent activity. The range toolbar measures any window —
+            or press the 📅 <strong>Single day</strong> chip (or type the same date
+            into From and To) to see that one day's performance versus the previous
+            trading day, per account and per position.</p>
           <p><strong>Live Snapshot</strong> — stored (last-close) values side by side
             with live market quotes: a Previous | Live | Difference top panel, stored
             vs live price columns, Δ per share and Δ per position, and per-account
@@ -183,7 +201,14 @@ import { AppTopbarComponent } from '../../core/topbar.component';
           <p><strong>Daily breakdown</strong> — the same series as a plain table:
             every day's value, change, and change %.</p>
           <p><strong>Daily check list</strong> — a watchlist of indices/symbols (Yahoo
-            name search) that feeds the daily refresh.</p>
+            name search) that feeds the nightly 8:30 PM refresh, each with its last
+            close, as-of date and day change.</p>
+          <p><strong>Symbol history</strong> — the read-only chart of stored daily
+            closes for everything the app tracks: held positions, flagged tickers
+            and benchmark indices. Pick a preset window (1D / 1W / 1M / 3M / 6M /
+            YTD / 1Y / 5Y / All) or a custom date range and see open, close, change,
+            high and low for any symbol. It never triggers a new fetch — it charts
+            exactly what the nightly job has stored.</p>
           <p><strong>Dividend income</strong> — estimated dividends for a date range,
             totaled by account and by account type, with per-payment detail.</p>
           <p><strong>Unrealized / Realized gain-loss</strong> — open-position P&amp;L;
@@ -262,12 +287,14 @@ import { AppTopbarComponent } from '../../core/topbar.component';
             of dashboard &amp; totals, data kept), symbol tracking flags, and
             <strong>unlink</strong> for disconnecting a Plaid connection (removes its
             accounts/transactions/positions; keeps securities, price history, and all
-            manual data). It also hosts <strong>data retention</strong>: turn on
-            “Discard old data automatically”, pick how many days to keep, and a
-            nightly job discards older Plaid-synced transactions and sync payload
-            logs so the database can't grow forever — manual entries, holdings,
-            lots, prices and net-worth history are never touched. “Run cleanup
-            now” applies it immediately.</p>
+            manual data). It also hosts <strong>data retention</strong> — and every
+            kind is opt-in: Plaid-synced transactions are only discarded when you
+            turn on “Discard old data automatically” and pick a window, while sync
+            payload logs are <strong>kept forever by default</strong> (stored
+            payloads power offline replay) with a separate “keep the last N days”
+            setting where 0 means keep everything. “Run cleanup now” applies either
+            immediately. Manual entries, holdings, lots, prices and net-worth
+            history are never touched by retention.</p>
           <p><strong>Plaid Sync</strong> — the 🔗 page is the sync control room: sync
             any connection on demand, rename connections (✎ — nicknames show up
             everywhere instead of the raw institution name), inspect the raw payload
@@ -402,8 +429,10 @@ import { AppTopbarComponent } from '../../core/topbar.component';
             <strong>Plaid</strong> connects real bank/brokerage accounts (scheduled daily
             syncs on weekdays), <strong>Yahoo Finance</strong> supplies historical prices,
             and an optional <strong>Finnhub</strong> key provides faster live quotes with
-            automatic fallback to Yahoo. Brokerage tax-lot CSV imports (e.g. Fidelity)
-            bring in true cost basis.
+            automatic fallback to Yahoo — and doubles as a <strong>same-day close
+            source</strong> when Yahoo hasn't settled the day's bar at the 8:30 PM
+            refresh (timestamp- and sanity-guarded, never persisted for crypto).
+            Brokerage tax-lot CSV imports (e.g. Fidelity) bring in true cost basis.
           </p>
           <p class="q">The financial engine</p>
           <p class="a">

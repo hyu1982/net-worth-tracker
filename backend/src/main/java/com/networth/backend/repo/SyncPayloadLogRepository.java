@@ -22,4 +22,14 @@ public interface SyncPayloadLogRepository extends JpaRepository<SyncPayloadLog, 
 
     /** Newest entries for one connection — powers the offline consent-expiration backfill. */
     List<SyncPayloadLog> findTop50ByItemIdOrderByIdDesc(String itemId);
+
+    /**
+     * Did this connection record a response with the given status ("OK" =
+     * success) for the endpoint after the cutoff? Powers the investments
+     * retry passes' "did Plaid sync SUCCESSFULLY today?" check — price-based
+     * staleness is not a valid signal once the market-data refresh can stamp
+     * holdings current on its own, and a FAILED attempt must still retry.
+     */
+    boolean existsByItemIdAndEndpointAndCreatedAtAfterAndHttpStatus(
+            String itemId, String endpoint, Instant after, String httpStatus);
 }

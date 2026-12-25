@@ -275,12 +275,17 @@ export class ApiService {
     return this.http.get<RetentionSettings>('/api/settings/retention');
   }
 
-  updateRetentionSettings(retentionDays: number): Observable<RetentionSettings> {
-    return this.http.put<RetentionSettings>('/api/settings/retention', { retentionDays });
+  updateRetentionSettings(retentionDays: number, payloadDays?: number): Observable<RetentionSettings> {
+    const body: Record<string, number> = { retentionDays };
+    if (payloadDays !== undefined) body['payloadDays'] = payloadDays;
+    return this.http.put<RetentionSettings>('/api/settings/retention', body);
   }
 
-  runRetentionPrune(): Observable<PruneResult> {
-    return this.http.post<PruneResult>('/api/settings/retention/prune', {});
+  runRetentionPrune(payloadDays?: number): Observable<PruneResult> {
+    const url = payloadDays !== undefined
+      ? `/api/settings/retention/prune?payloadDays=${payloadDays}`
+      : '/api/settings/retention/prune';
+    return this.http.post<PruneResult>(url, {});
   }
 
   // ---- Finnhub live-quote key (global setting) ----

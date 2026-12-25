@@ -33,6 +33,9 @@ public class AppSettingsService {
     public static final String KEY_DAILY_MARKET_DATA = "daily.market-data";
     public static final String KEY_REAL_ESTATE_NET_WORTH = "net-worth.real-estate";
     public static final String KEY_RETENTION_DAYS = "retention.days";
+    /** Global: days to keep Plaid sync payload logs; 0 = keep everything
+     *  (default — cleanup only happens when the user asks for it). */
+    public static final String KEY_RETENTION_PAYLOAD_DAYS = "retention.payload-days";
     /** Finnhub API key for live snapshot quotes (global; null/blank = unset). */
     public static final String KEY_FINNHUB_API_KEY = "market-data.finnhub-key";
 
@@ -114,12 +117,50 @@ public class AppSettingsService {
         setUserBool(userId, KEY_RETENTION_DAYS, String.valueOf(days));
     }
 
+    // ---- global: sync payload log retention ----
+
+    /** Days to keep Plaid sync payload logs; 0 = keep everything (default).
+     *  Payload logs are global diagnostic data, so this is one instance-wide
+     *  setting — nothing is auto-pruned while it stays 0. */
+    public int retentionPayloadDays() {
+        return globalInt(KEY_RETENTION_PAYLOAD_DAYS, 0);
+    }
+
+    @Transactional
+    public void setRetentionPayloadDays(int days) {
+        setGlobalInt(KEY_RETENTION_PAYLOAD_DAYS, Math.max(0, days));
+    }
+
     // ---- internals ----
 
     private boolean globalBool(String key, boolean defaultValue) {
         return globalRepo.findById(key)
                 .map(s -> "true".equalsIgnoreCase(s.getValue().trim()))
                 .orElse(defaultValue);
+    }
+
+    private int globalInt(String key, int defaultValue) {
+        return globalRepo.findById(key)
+                .map(s -> {
+                    try {
+                        return Integer.parseInt(s.getValue().trim());
+                    } catch (NumberFormatException e) {
+                        return defaultValue;
+                    }
+                })
+                .orElse(defaultValue);
+    }
+
+    @Transactional
+    protected void setGlobalInt(String key, int value) {
+        AppSetting setting = globalRepo.findById(key).orElseGet(() -> {
+            AppSetting s = new AppSetting();
+            s.setKey(key);
+            return s;
+        });
+        setting.setValue(String.valueOf(value));
+        setting.setUpdatedAt(Instant.now());
+        globalRepo.save(setting);
     }
 
     @Transactional

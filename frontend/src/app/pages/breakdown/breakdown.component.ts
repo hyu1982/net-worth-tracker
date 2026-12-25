@@ -265,10 +265,28 @@ export class BreakdownComponent {
 
   private loadAccountOptions(): void {
     if (this.asset !== 'investments') return;
+    // Crypto-exchange accounts live on the Crypto page (own growth/breakdown
+    // routes) — the backend also excludes them from the investments series;
+    // the chips must match. Same rule as the holdings/dashboard pages.
+    this.api.accountsAll().subscribe({
+      next: (accounts) => {
+        const cryptoIds = new Set(
+          accounts
+            .filter((a) => a.subtype === 'crypto exchange' || a.investmentCategory === 'Crypto')
+            .map((a) => a.id),
+        );
+        this.loadChips(cryptoIds);
+      },
+      error: () => this.loadChips(new Set()),
+    });
+  }
+
+  private loadChips(cryptoIds: Set<number>): void {
     this.api.holdings().subscribe({
       next: (list: HoldingView[]) => {
         const byAccount = new Map<number, { id: number; name: string; value: number }>();
         for (const h of list) {
+          if (cryptoIds.has(h.accountId)) continue;
           const existing = byAccount.get(h.accountId);
           if (existing) {
             existing.value += h.totalValue ?? 0;

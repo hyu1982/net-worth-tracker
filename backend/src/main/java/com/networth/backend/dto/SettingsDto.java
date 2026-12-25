@@ -11,11 +11,13 @@ public final class SettingsDto {
     /** Body of PUT /api/settings/daily — null fields are left unchanged. */
     public record UpdateDailySyncRequest(Boolean marketData) {}
 
-    /** Data retention. retentionDays = 0 means discarding is OFF (keep everything). */
-    public record RetentionSettings(int retentionDays) {}
+    /** Data retention. retentionDays = 0 means discarding is OFF (keep
+     *  everything); payloadDays is the global sync-payload-log cap, same
+     *  0 = keep-forever semantics (default 0 — nothing is auto-pruned). */
+    public record RetentionSettings(int retentionDays, int payloadDays) {}
 
-    /** Body of PUT /api/settings/retention — null disables discarding. */
-    public record UpdateRetentionRequest(Integer retentionDays) {}
+    /** Body of PUT /api/settings/retention — null fields are left unchanged. */
+    public record UpdateRetentionRequest(Integer retentionDays, Integer payloadDays) {}
 
     /** Outcome of a retention cleanup run. */
     public record PruneResult(long payloadsDeleted, long transactionsDeleted) {}

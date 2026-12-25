@@ -33,6 +33,11 @@ public class NetWorthSnapshot {
     @Column(name = "net_worth", nullable = false)
     private BigDecimal netWorth;
 
+    /** Net worth excluding metals + crypto (V43). Null on snapshots taken
+     *  before the column existed — never reconstructed (accurate-only policy). */
+    @Column(name = "investment_net_worth")
+    private BigDecimal investmentNetWorth;
+
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
 
@@ -50,4 +55,7 @@ public class NetWorthSnapshot {
 
     public BigDecimal getNetWorth() { return netWorth; }
     public void setNetWorth(BigDecimal netWorth) { this.netWorth = netWorth; }
+
+    public BigDecimal getInvestmentNetWorth() { return investmentNetWorth; }
+    public void setInvestmentNetWorth(BigDecimal investmentNetWorth) { this.investmentNetWorth = investmentNetWorth; }
 }

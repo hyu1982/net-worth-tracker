@@ -77,6 +77,16 @@ import { AuthService } from '../../core/auth.service';
           <h3>Automated &amp; self-managing</h3>
           <p>Scheduled daily syncs and price refreshes, plus optional data retention that keeps the database from growing forever.</p>
         </div>
+        <div class="feature">
+          <span class="icon">📅</span>
+          <h3>Any day, any window</h3>
+          <p>Measure your portfolios over any date range — or press a single day and see exactly what it did versus the previous trading day, per account and per position, with crypto kept separate.</p>
+        </div>
+        <div class="feature">
+          <span class="icon">📉</span>
+          <h3>Every symbol, charted</h3>
+          <p>Stored daily closes for everything you hold or watch — holdings, flagged tickers and indices — charted from 1D to all-time. The nightly 8:30 PM refresh settles same-day closes automatically, with a Finnhub fallback when Yahoo lags.</p>
+        </div>
       </section>
 
       <section class="cta">

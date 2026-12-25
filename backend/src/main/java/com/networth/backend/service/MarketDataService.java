@@ -46,6 +46,7 @@ import java.math.RoundingMode;
 import java.util.Comparator;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -78,6 +79,7 @@ public class MarketDataService {
     private final MarketDataProvider provider;
     private final FinnhubClient finnhub;
     private final AppSettingsService appSettings;
+    private final InvestmentBalanceService investmentBalances;
 
     /**
      * Splits whose ex-date is within this many days are auto-applied to manual
@@ -118,7 +120,8 @@ public class MarketDataService {
                              AppUserRepository userRepo,
                              MarketDataProvider provider,
                              FinnhubClient finnhub,
-                             AppSettingsService appSettings) {
+                             AppSettingsService appSettings,
+                             InvestmentBalanceService investmentBalances) {
         this.securityRepo = securityRepo;
         this.holdingRepo = holdingRepo;
         this.historyRepo = historyRepo;
@@ -133,6 +136,7 @@ public class MarketDataService {
         this.userRepo = userRepo;
         this.finnhub = finnhub;
         this.appSettings = appSettings;
+        this.investmentBalances = investmentBalances;
     }
 
     /**
@@ -321,6 +325,13 @@ public class MarketDataService {
                 .forEach(id -> securityRepo.findById(id)
                         .filter(s -> trackedByAnyUser(s.getId()))
                         .ifPresent(out::add));
+        // Cash-classified symbols (user-labeled: money-market funds, sweep/
+        // currency rows) are skipped by the Yahoo sync (user decision
+        // 2026-12-24): their price is ~$1 by definition, Yahoo adds nothing —
+        // and rows like CUR:USD 404 there every night, the sync's only
+        // recurring error. Same rule the Live Snapshot quote path already
+        // applies. Plaid's daily sync keeps these positions' dates fresh.
+        out.removeIf(s -> Boolean.TRUE.equals(s.getCash()));
         return out;
     }
 
@@ -390,11 +401,22 @@ public class MarketDataService {
         List<String> adjustments = new ArrayList<>();
         List<String> errors = new ArrayList<>();
         List<Security> securities = trackedSecurities();
+        boolean[] finnhubDone = { false };
+        int finnhubFilled = 0;
 
         for (Security security : securities) {
             try {
                 MarketData data = provider.fetch(security.getSymbol(), from, to);
-                pricePoints += upsertPrices(security, data.prices());
+                List<PricePoint> points = new ArrayList<>(data.prices());
+                if (points.stream().noneMatch(p -> p.date().equals(to))) {
+                    BigDecimal fh = finnhubSameDayClose(security, to, finnhubDone);
+                    if (fh != null) {
+                        points.add(new PricePoint(to, fh));
+                        finnhubFilled++;
+                        log.info("Finnhub same-day fallback filled {} = {} for {}", to, fh, security.getSymbol());
+                    }
+                }
+                pricePoints += upsertPrices(security, points);
                 dividendCount += upsertDividends(security, data.dividends());
                 adjustments.addAll(applySplits(security, data.splits()));
                 Thread.sleep(PROVIDER_THROTTLE_MS);
@@ -417,13 +439,24 @@ public class MarketDataService {
     /**
      * After a price-history refresh, sync each holding's cached latest price.
      *
-     * Price source of truth per symbol:
-     *  1. PLAID-account holdings keep whatever the institution sync stamped
-     *     (the account balance values positions at the institution's own
-     *     quotes — never reprice them from another feed).
+     * Price source of truth per symbol — YAHOO IS THE TRUTH for stock prices
+     * (user decision 2026-12-24: "I want to use Yahoo Finance as the stock
+     * price source of truth as Plaid is intentionally showing data that is a
+     * day old for certain vendors"):
+     *  1. PLAID-account holdings (stocks/ETFs/indices/MMFs) take the newest
+     *     stored close whenever it is at least as recent as the holding's
+     *     stamp — a same-day Plaid quote that differs from Yahoo's settled
+     *     close LOSES, and a vendor-serving-a-day-old-price stamp is
+     *     overwritten the moment Yahoo's real close lands. Only when the
+     *     holding is stamped NEWER than anything stored (Yahoo missed the
+     *     symbol or a night) does the Plaid quote stand.
+     *     CRYPTO is exempt: Plaid's spot close is its series there (Yahoo's
+     *     UTC-day crypto bars are a different convention); crypto keeps the
+     *     strictly-newer correction rule.
      *  2. Any OTHER holding (manual/imported, e.g. HSBC) whose symbol is
      *     covered by a Plaid account follows that Plaid institution quote —
-     *     one price per symbol across the app.
+     *     one price per symbol across the app — UNLESS the newest stored
+     *     close is newer than that quote (Yahoo truth again).
      *  3. Symbols Plaid does not cover fall back to Yahoo: the newest price
      *     history point, applied only when newer than what the holding
      *     carries (or when it has no price yet).
@@ -440,48 +473,127 @@ public class MarketDataService {
             List<HoldingPriceHistory> hist = null; // lazily fetched for the Yahoo path
             for (Holding h : holdingRepo.findBySecurityId(s.getId())) {
                 Account acct = accountRepo.findById(h.getAccountId()).orElse(null);
-                if (acct != null && "PLAID".equals(acct.getSource())) continue;
+                if (acct != null && "PLAID".equals(acct.getSource())) {
+                    // Yahoo-truth for Plaid-account positions (crypto excepted
+                    // — it keeps the strictly-newer rule; see the class docs
+                    // above). NOT added to touchedAccounts here: Plaid account
+                    // balances are recomputed by InvestmentBalanceService
+                    // right after this pass (and recalcAccountBalance would
+                    // overwrite them with bare position sums, eating cash).
+                    if (hist == null) {
+                        hist = historyRepo.findBySecurityIdInOrderByPriceDateDesc(List.of(s.getId()));
+                    }
+                    boolean applied = isCrypto(s)
+                            ? applyNewerHistoryPoint(h, hist)
+                            : applyYahooClose(h, hist);
+                    if (applied) {
+                        updated++;
+                    }
+                    continue;
+                }
                 String sym = s.getSymbol() == null ? null
                         : s.getSymbol().toUpperCase(java.util.Locale.ROOT);
                 Holding plaidSide = sym == null ? null : plaidBySymbol.get(sym);
                 if (plaidSide != null && plaidSide.getPrice() != null) {
-                    // Plaid covers this symbol — its quote is the source of
-                    // truth here too; Yahoo is only the backup for symbols
-                    // Plaid does not cover.
-                    boolean changed = h.getPrice() == null
-                            || plaidSide.getPrice().compareTo(h.getPrice()) != 0
-                            || (plaidSide.getPriceAsOf() != null
-                                && !plaidSide.getPriceAsOf().equals(h.getPriceAsOf()));
-                    if (changed) {
-                        h.setPrice(plaidSide.getPrice());
-                        if (plaidSide.getPriceAsOf() != null) h.setPriceAsOf(plaidSide.getPriceAsOf());
-                        h.setUpdatedAt(Instant.now());
-                        holdingRepo.save(h);
-                        updated++;
-                        touchedAccounts.add(h.getAccountId());
+                    if (hist == null) {
+                        hist = historyRepo.findBySecurityIdInOrderByPriceDateDesc(List.of(s.getId()));
                     }
-                    continue;
+                    // Yahoo truth: when the newest stored close is NEWER than
+                    // the Plaid quote this holding would follow, the history
+                    // wins (falls through to the Yahoo path below).
+                    boolean yahooNewer = !isCrypto(s)
+                            && !hist.isEmpty() && hist.get(0).getPrice() != null
+                            && (plaidSide.getPriceAsOf() == null
+                                || hist.get(0).getPriceDate().isAfter(plaidSide.getPriceAsOf()));
+                    if (!yahooNewer) {
+                        // Plaid covers this symbol and Yahoo has nothing newer
+                        // — the institution quote is the price here.
+                        boolean changed = h.getPrice() == null
+                                || plaidSide.getPrice().compareTo(h.getPrice()) != 0
+                                || (plaidSide.getPriceAsOf() != null
+                                    && !plaidSide.getPriceAsOf().equals(h.getPriceAsOf()));
+                        if (changed) {
+                            h.setPrice(plaidSide.getPrice());
+                            if (plaidSide.getPriceAsOf() != null) h.setPriceAsOf(plaidSide.getPriceAsOf());
+                            h.setUpdatedAt(Instant.now());
+                            holdingRepo.save(h);
+                            updated++;
+                            touchedAccounts.add(h.getAccountId());
+                        }
+                        continue;
+                    }
                 }
                 // Yahoo backup path — symbols no Plaid account covers.
                 if (hist == null) {
                     hist = historyRepo.findBySecurityIdInOrderByPriceDateDesc(List.of(s.getId()));
                 }
-                if (hist.isEmpty() || hist.get(0).getPrice() == null) continue;
-                HoldingPriceHistory latest = hist.get(0);
-                boolean missing = h.getPrice() == null || h.getPriceAsOf() == null;
-                boolean newerPoint = h.getPriceAsOf() != null
-                        && latest.getPriceDate().isAfter(h.getPriceAsOf());
-                if (!missing && !newerPoint) continue;
-                h.setPrice(latest.getPrice());
-                h.setPriceAsOf(latest.getPriceDate());
-                h.setUpdatedAt(Instant.now());
-                holdingRepo.save(h);
-                updated++;
-                touchedAccounts.add(h.getAccountId());
+                if (applyNewerHistoryPoint(h, hist)) {
+                    updated++;
+                    touchedAccounts.add(h.getAccountId());
+                }
             }
         }
         touchedAccounts.forEach(this::recalcAccountBalance);
+        // Prices are now corrected — recompute the Plaid investment accounts'
+        // true balances from positions × prices + cash (user decision
+        // 2026-12-24: accurate balances everywhere). Best-effort: a failure
+        // here must not fail the market-data refresh.
+        try {
+            int rebalanced = investmentBalances.recalculateAllPlaidInvestmentAccounts();
+            if (rebalanced > 0) {
+                log.info("True balances recomputed for {} Plaid investment account(s) after price refresh", rebalanced);
+            }
+        } catch (Exception e) {
+            log.warn("Investment balance recalculation after price refresh failed: {}", e.getMessage());
+        }
         return updated;
+    }
+
+    private static boolean isCrypto(Security s) {
+        return "cryptocurrency".equalsIgnoreCase(s.getSecurityType());
+    }
+
+    /**
+     * Yahoo-as-truth application for stock prices: the newest stored close
+     * wins whenever it is AT LEAST AS RECENT as the holding's stamp (or the
+     * holding has no price/date yet) — a same-day Plaid quote that differs
+     * from Yahoo's settled close loses, which is exactly the vendors that
+     * "intentionally show a day old" price through Plaid. A holding stamped
+     * newer than anything stored (Yahoo missed it) keeps its Plaid quote.
+     * `histDesc` is newest-first. True when the holding changed.
+     */
+    private boolean applyYahooClose(Holding h, List<HoldingPriceHistory> histDesc) {
+        if (histDesc.isEmpty() || histDesc.get(0).getPrice() == null) return false;
+        HoldingPriceHistory latest = histDesc.get(0);
+        boolean noStamp = h.getPrice() == null || h.getPriceAsOf() == null;
+        if (!noStamp && h.getPriceAsOf().isAfter(latest.getPriceDate())) return false;
+        if (!noStamp
+                && h.getPrice().compareTo(latest.getPrice()) == 0
+                && h.getPriceAsOf().isEqual(latest.getPriceDate())) return false; // already Yahoo's
+        h.setPrice(latest.getPrice());
+        h.setPriceAsOf(latest.getPriceDate());
+        h.setUpdatedAt(Instant.now());
+        holdingRepo.save(h);
+        return true;
+    }
+
+    /**
+     * Apply the newest stored price point to a holding when it is strictly
+     * newer than what the holding carries (or the holding has no price /
+     * date yet). `histDesc` is newest-first. True when the holding changed.
+     */
+    private boolean applyNewerHistoryPoint(Holding h, List<HoldingPriceHistory> histDesc) {
+        if (histDesc.isEmpty() || histDesc.get(0).getPrice() == null) return false;
+        HoldingPriceHistory latest = histDesc.get(0);
+        boolean missing = h.getPrice() == null || h.getPriceAsOf() == null;
+        boolean newerPoint = h.getPriceAsOf() != null
+                && latest.getPriceDate().isAfter(h.getPriceAsOf());
+        if (!missing && !newerPoint) return false;
+        h.setPrice(latest.getPrice());
+        h.setPriceAsOf(latest.getPriceDate());
+        h.setUpdatedAt(Instant.now());
+        holdingRepo.save(h);
+        return true;
     }
 
     /**
@@ -530,6 +642,9 @@ public class MarketDataService {
             Security security = securityRepo.findAllBySymbolIgnoreCaseOrderByIdAsc(symbol)
                     .stream().findFirst().orElse(null);
             if (security == null) return 0;
+            // Cash-classified symbols are not worth a Yahoo fetch (same rule
+            // as the tracked-universe skip in trackedSecurities()).
+            if (Boolean.TRUE.equals(security.getCash())) return 0;
             MarketData data = provider.fetch(security.getSymbol(), from, LocalDate.now());
             int points = upsertPrices(security, data.prices());
             upsertDividends(security, data.dividends());
@@ -545,10 +660,21 @@ public class MarketDataService {
         LocalDate to = LocalDate.now();
         LocalDate from = to.minusDays(7);
         List<Security> securities = trackedSecurities();
+        boolean[] finnhubDone = { false }; // set after a Finnhub rate-limit signal: stop for the batch
+        int finnhubFilled = 0;
         for (Security security : securities) {
             try {
                 MarketData data = provider.fetch(security.getSymbol(), from, to);
-                upsertPrices(security, data.prices());
+                List<PricePoint> points = new ArrayList<>(data.prices());
+                if (points.stream().noneMatch(p -> p.date().equals(to))) {
+                    BigDecimal fh = finnhubSameDayClose(security, to, finnhubDone);
+                    if (fh != null) {
+                        points.add(new PricePoint(to, fh));
+                        finnhubFilled++;
+                        log.info("Finnhub same-day fallback filled {} = {} for {}", to, fh, security.getSymbol());
+                    }
+                }
+                upsertPrices(security, points);
                 upsertDividends(security, data.dividends());
                 for (String note : applySplits(security, data.splits())) {
                     log.info("Split auto-adjustment: {}", note);
@@ -561,8 +687,72 @@ public class MarketDataService {
                 log.warn("Daily market data update failed for {}: {}", security.getSymbol(), e.getMessage());
             }
         }
+        if (finnhubFilled > 0) {
+            log.info("Finnhub same-day fallback filled {} symbol(s) Yahoo was missing for {}", finnhubFilled, to);
+        }
         int holdingsUpdated = refreshHoldingPrices(securities);
         log.info("Daily market data update finished ({} -> {}), {} holdings repriced", from, to, holdingsUpdated);
+    }
+
+    /**
+     * Finnhub fallback for a same-day close (2026-12-22): Yahoo's chart feed
+     * often has no bar for the just-finished session at 8:30 PM ET, leaving
+     * the nightly refresh a day behind for stocks. When the provider's fetch
+     * has no point for `day`, a Finnhub quote stands in as the close — but
+     * only past the guards in {@link #sameDayCloseGuard}. Returns the close,
+     * or null when unavailable/not applicable. `rateLimited[0]` is set when
+     * Finnhub says stop for the rest of the batch (free tier ~60/min).
+     */
+    private BigDecimal finnhubSameDayClose(Security security, LocalDate day, boolean[] rateLimited) {
+        if (rateLimited[0]) return null;
+        // Crypto stays Yahoo-only: Finnhub's free /quote returns JUNK for
+        // crypto tickers ("BTC" -> $20.79 for a ~$45K asset — the same bogus
+        // ~$20/$13 values a 2026-12 import bug wrote 1,192 rows of). Yahoo
+        // covers crypto 24/7 anyway, so the fallback has nothing to add there.
+        if ("cryptocurrency".equalsIgnoreCase(security.getSecurityType())) return null;
+        String key = appSettings.finnhubApiKey();
+        if (key == null || key.isBlank()) return null;
+        FinnhubClient.Result fr = finnhub.quote(security.getSymbol(), key);
+        if (fr.rateLimited()) {
+            rateLimited[0] = true;
+            log.info("Finnhub rate limit hit during daily refresh — remaining symbols skip the same-day fallback");
+            return null;
+        }
+        BigDecimal lastClose = historyRepo
+                .findFirstBySecurityIdOrderByPriceDateDesc(security.getId())
+                .map(HoldingPriceHistory::getPrice)
+                .orElse(null);
+        return sameDayCloseGuard(fr.quote(), day, lastClose, security.getSymbol());
+    }
+
+    /**
+     * Pure decision for the Finnhub same-day fallback — is this quote
+     * acceptable as `day`'s close? Guards:
+     *  - quote present, timestamped, positive price;
+     *  - the trade timestamp falls on `day` in America/New_York (a stale or
+     *    holiday quote must never be mislabeled as today's close);
+     *  - within ±50% of the last stored close, when one exists (circuit
+     *    breaker against bad feeds — rejections are logged, never silent).
+     */
+    static BigDecimal sameDayCloseGuard(FinnhubClient.Quote q, LocalDate day,
+                                        BigDecimal lastClose, String symbol) {
+        if (q == null || q.asOf() == null || q.current() == null || q.current().signum() <= 0) return null;
+        if (!q.asOf().atZone(ZoneId.of("America/New_York")).toLocalDate().equals(day)) {
+            log.info("Finnhub same-day fallback skipped {} — quote is from {} ET, not {}",
+                    symbol, q.asOf().atZone(ZoneId.of("America/New_York")).toLocalDate(), day);
+            return null;
+        }
+        if (lastClose != null && lastClose.signum() > 0) {
+            double drift = q.current().subtract(lastClose).abs()
+                    .divide(lastClose, 6, RoundingMode.HALF_UP).doubleValue();
+            if (drift > 0.5) {
+                log.warn("Finnhub same-day fallback REJECTED {} — quote {} vs last close {} ({} drift), "
+                                + "feed looks wrong; Yahoo bar may arrive on a later refresh",
+                        symbol, q.current(), lastClose, String.format("%.1f%%", drift * 100));
+                return null;
+            }
+        }
+        return q.current();
     }
 
     /**
@@ -572,8 +762,14 @@ public class MarketDataService {
      * symbol held in two accounts shows up separately.
      */
     public DividendIncomeReport income(Long userId, LocalDate from, LocalDate to) {
-        // Scoped to the calling user's accounts (multi-tenancy).
-        List<Long> accountIds = accountRepo.findByUserId(userId).stream().map(Account::getId).toList();
+        // Scoped to the calling user's accounts (multi-tenancy). Crypto-exchange
+        // accounts stay OUT: the Crypto area owns them (user decision
+        // 2026-12-24) — this is the /investments Dividends page, and Plaid's
+        // ETH "staking rewards" rows surfaced there as dividend income.
+        List<Long> accountIds = accountRepo.findByUserId(userId).stream()
+                .filter(a -> !("crypto exchange".equals(a.getSubtype())
+                        || "Crypto".equalsIgnoreCase(a.getInvestmentCategory())))
+                .map(Account::getId).toList();
         List<Holding> holdings = accountIds.isEmpty() ? List.of()
                 : holdingRepo.findByAccountIdIn(accountIds);
         if (holdings.isEmpty()) {

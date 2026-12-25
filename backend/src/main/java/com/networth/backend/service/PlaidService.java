@@ -38,6 +38,7 @@ import org.springframework.web.client.RestClient;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -66,6 +67,7 @@ public class PlaidService {
     private final PlaidHoldingsService holdingsService;
     private final PlaidAudit audit;
     private final SyncPayloadLogRepository logRepo;
+    private final InvestmentBalanceService investmentBalances;
     /**
      * Self-reference through the Spring proxy so retry-failed can call the
      * per-connection sync through the @Transactional interceptor — each
@@ -83,6 +85,7 @@ public class PlaidService {
                         PlaidHoldingsService holdingsService,
                         PlaidAudit audit,
                         SyncPayloadLogRepository logRepo,
+                        InvestmentBalanceService investmentBalances,
                         ObjectProvider<PlaidService> self) {
         this.props = props;
         this.itemRepo = itemRepo;
@@ -93,6 +96,7 @@ public class PlaidService {
         this.holdingsService = holdingsService;
         this.audit = audit;
         this.logRepo = logRepo;
+        this.investmentBalances = investmentBalances;
         this.self = self;
         this.http = RestClient.builder().baseUrl(props.getBaseUrl()).build();
     }
@@ -142,7 +146,26 @@ public class PlaidService {
         } catch (Exception e) {
             log.warn("Holdings sync failed for item {}: {}", item.getItemId(), e.getMessage());
         }
+        recalcInvestmentBalances();
         return new SyncResult(added, modified, removed, accountsUpdated, errors);
+    }
+
+    /**
+     * True-value balances after every holdings apply (user decision
+     * 2026-12-24): the balance upsert just wrote the institution's (often
+     * stale) figure, so recompute each Plaid investment account from
+     * positions × prices + cash. Best-effort — a failure here must never
+     * fail the sync itself.
+     */
+    private void recalcInvestmentBalances() {
+        try {
+            int changed = investmentBalances.recalculateAllPlaidInvestmentAccounts();
+            if (changed > 0) {
+                log.info("Recomputed true balances for {} Plaid investment account(s)", changed);
+            }
+        } catch (Exception e) {
+            log.warn("Investment balance recalculation failed: {}", e.getMessage());
+        }
     }
 
     /** Failed payload-log entries belonging to this user's connections, newest first. */
@@ -553,6 +576,7 @@ public class PlaidService {
                 log.warn("Holdings sync failed for item {}: {}", item.getItemId(), e.getMessage());
             }
         }
+        recalcInvestmentBalances();
         return new SyncResult(0, 0, 0, accountsUpdated, errors);
     }
 
@@ -697,18 +721,61 @@ public class PlaidService {
             boolean hasInvestments = accountRepo.findByItemIdIn(List.of(item.getId())).stream()
                     .anyMatch(a -> isInvestmentAccount(a.getAccountType(), a.getSubtype()));
             if (!hasInvestments) continue;
-            try {
-                int n = self.getObject().syncInvestmentBalances(item); // commits before holdings
-                log.debug("Daily investment balance sync: {} accounts for item {}", n, item.getItemId());
-            } catch (Exception e) {
-                log.warn("Daily investment balance sync failed for item {}: {}", item.getItemId(), e.getMessage());
-            }
-            try {
-                holdingsService.syncForItem(item);
-            } catch (Exception e) {
-                log.warn("Daily holdings sync failed for item {}: {}", item.getItemId(), e.getMessage());
+            syncInvestmentsForItem(item, "Daily");
+        }
+    }
+
+    /**
+     * Follow-up pass (7 PM / 9 PM ET) of the investments sync: same work, but
+     * ONLY for connections that have NOT had a SUCCESSFUL holdings sync today
+     * (user decision 2026-12-24: "only call if Plaid did not sync
+     * successfully for that account").
+     *
+     * Staleness used to be measured by holding price dates — invalid once the
+     * market-data refresh can stamp holdings current on its own (Yahoo is the
+     * price source of truth). The payload log is the honest signal: no OK
+     * /investments/holdings/get response for this item since midnight ET →
+     * the sync didn't happen (or only failed attempts were logged — HTTP
+     * errors, PARSE_ERROR) → retry it. A successful earlier sync today means
+     * NO Plaid call at all, however stale the vendor's data looks: prices are
+     * Yahoo's job now.
+     */
+    public void syncInvestmentsIfStale() {
+        ZoneId ny = ZoneId.of("America/New_York");
+        LocalDate today = LocalDate.now(ny);
+        Instant midnightEt = today.atStartOfDay(ny).toInstant();
+        for (PlaidItem item : itemRepo.findAll()) {
+            if (!item.isDailySync()) continue;
+            List<Account> accounts = accountRepo.findByItemIdIn(List.of(item.getId()));
+            boolean hasInvestments = accounts.stream()
+                    .anyMatch(a -> isInvestmentAccount(a.getAccountType(), a.getSubtype()));
+            if (!hasInvestments) continue;
+            boolean syncedToday = logRepo.existsByItemIdAndEndpointAndCreatedAtAfterAndHttpStatus(
+                    item.getItemId(), "/investments/holdings/get", midnightEt, "OK");
+            if (!syncedToday) {
+                syncInvestmentsForItem(item, "Stale-retry");
+            } else {
+                log.info("Investments retry skipped for connection {} — holdings already synced successfully today ({})",
+                        item.getItemId(), today);
             }
         }
+    }
+
+    /** Balances (committed first) then holdings for one item — shared by the
+     *  daily pass, the stale-retry passes, and any future caller. */
+    private void syncInvestmentsForItem(PlaidItem item, String label) {
+        try {
+            int n = self.getObject().syncInvestmentBalances(item); // commits before holdings
+            log.debug("{} investment balance sync: {} accounts for item {}", label, n, item.getItemId());
+        } catch (Exception e) {
+            log.warn("{} investment balance sync failed for item {}: {}", label, item.getItemId(), e.getMessage());
+        }
+        try {
+            holdingsService.syncForItem(item);
+        } catch (Exception e) {
+            log.warn("{} holdings sync failed for item {}: {}", label, item.getItemId(), e.getMessage());
+        }
+        recalcInvestmentBalances();
     }
 
     /** Called from the webhook receiver; runs off the request thread. */
@@ -775,6 +842,23 @@ public class PlaidService {
             txn.setCategory(t.category() != null ? String.join(", ", t.category()) : null);
             txn.setPending(Boolean.TRUE.equals(t.pending()));
             txnRepo.save(txn);
+            // Pending -> posted handoff: some institutions (Robinhood
+            // credit-card payments, verified 2026-12-21 payload) deliver the
+            // confirmed transaction under a NEW transaction_id carrying
+            // pending_transaction_id = the old pending row's id, and send no
+            // `removed` update for it. Drop the superseded pending row here
+            // or the same payment shows twice (one pending, one posted).
+            if (t.pendingTransactionId() != null
+                    && !t.pendingTransactionId().equals(t.transactionId())) {
+                AccountTransaction superseded = txnRepo
+                        .findByUserIdAndPlaidTransactionId(item.getUserId(), t.pendingTransactionId())
+                        .orElse(null);
+                if (superseded != null && !superseded.getId().equals(txn.getId())) {
+                    txnRepo.delete(superseded);
+                    log.info("Pending transaction {} superseded by posted {} — removed the stale pending row",
+                            t.pendingTransactionId(), t.transactionId());
+                }
+            }
             count++;
         }
         return count;

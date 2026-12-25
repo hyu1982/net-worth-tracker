@@ -137,11 +137,24 @@ import { AccountView, DailySyncSettings, FinnhubSettings, FinnhubTestResult, Pla
             </label>
           }
         </div>
+        <div class="auto-row" style="margin-top: 0.5rem">
+          <label>
+            Sync payload logs — keep the last
+            <input type="number" min="0" max="3650" style="width: 5rem; margin: 0 0.35rem"
+                   [value]="payloadDaysInput()"
+                   (change)="onPayloadDaysInput($event)"
+                   (blur)="savePayloadDays()" />
+            days
+            <span class="muted small">(0 = keep everything)</span>
+          </label>
+        </div>
         <p class="muted small" style="margin-top: 0.5rem">
-          Runs nightly at 3:15 AM ET. Discards <strong>Plaid-synced transactions</strong> older than
-          the cutoff and old <strong>sync payload logs</strong>. Manual entries, holdings, purchase
-          lots, price history and your net-worth history are never touched. When off, payload logs
-          are still pruned after 30 days.
+          Runs nightly at 3:15 AM ET. <strong>Nothing is discarded automatically unless you set a
+          cutoff:</strong> Plaid-synced transactions only when “Discard old data automatically” is
+          on, sync payload logs only when the cutoff above is greater than 0 (it ships at 0 —
+          payload logs are kept for future reference). Manual entries, holdings, purchase lots,
+          price history and your net-worth history are never touched. “Run cleanup now” applies
+          the current cutoffs immediately.
         </p>
         <div class="auto-row" style="margin-top: 0.5rem">
           <button class="ghost" [disabled]="pruneBusy()" (click)="runPruneNow()">
@@ -340,6 +353,8 @@ export class TrackingComponent {
   readonly retention = signal<RetentionSettings | null>(null);
   readonly retentionBusy = signal(false);
   readonly retentionDaysInput = signal('90');
+  /** Sync payload log cutoff in days; '0' = keep everything (the default). */
+  readonly payloadDaysInput = signal('0');
   readonly pruneBusy = signal(false);
   readonly pruneMessage = signal<string | null>(null);
 
@@ -469,6 +484,7 @@ export class TrackingComponent {
       next: (s) => {
         this.retention.set(s);
         if (s.retentionDays > 0) this.retentionDaysInput.set(String(s.retentionDays));
+        this.payloadDaysInput.set(String(s.payloadDays ?? 0));
       },
       error: () => this.retention.set(null),
     });
@@ -583,6 +599,34 @@ export class TrackingComponent {
 
   onRetentionDaysInput(event: Event): void {
     this.retentionDaysInput.set(String((event.target as HTMLInputElement).value));
+  }
+
+  onPayloadDaysInput(event: Event): void {
+    this.payloadDaysInput.set(String((event.target as HTMLInputElement).value));
+  }
+
+  /** Save the payload-log cutoff (0 = keep everything). Sent alongside the
+   *  current transaction setting; the backend leaves unspecified fields
+   *  untouched. */
+  savePayloadDays(): void {
+    const raw = parseInt(this.payloadDaysInput(), 10);
+    const days = Number.isNaN(raw) ? 0 : Math.min(3650, Math.max(0, raw));
+    this.payloadDaysInput.set(String(days));
+    if ((this.retention()?.payloadDays ?? 0) === days) return;
+    this.pruneBusy.set(false);
+    this.retentionBusy.set(true);
+    this.saveError.set(null);
+    this.api.updateRetentionSettings(this.retention()?.retentionDays ?? 0, days).subscribe({
+      next: (s) => {
+        this.retention.set(s);
+        this.payloadDaysInput.set(String(s.payloadDays ?? 0));
+        this.retentionBusy.set(false);
+      },
+      error: () => {
+        this.retentionBusy.set(false);
+        this.saveError.set('Could not save the payload log retention setting.');
+      },
+    });
   }
 
   private parseRetentionDays(): number {

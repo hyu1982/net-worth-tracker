@@ -11,7 +11,6 @@ import { RangeChipsComponent } from '../../core/range-chips.component';
 import { AuthService } from '../../core/auth.service';
 import {
   AccountView,
-  BenchmarkPerformanceView,
   HoldingLot,
   HoldingView,
   PerformanceView,
@@ -51,10 +50,13 @@ interface Portfolio {
   availableBalance: number | null;
   /** True when Plaid reports available < balance: available IS the cash. */
   usesAvailableCash: boolean;
-  /** Positions vs invested value (balance - available): matched | gap | n/a. */
-  matchState: 'matched' | 'gap' | null;
+  /** Positions vs invested value (balance - available): matched | stale | gap | n/a. */
+  matchState: 'matched' | 'gap' | 'stale' | null;
   /** invested value - recorded stock positions (>0 = missing positions). */
   gapAmount: number;
+  /** When matchState === 'stale': today's positions minus their value at the
+   *  prior close — the one-day price move that explains the balance gap. */
+  staleAmount: number;
   /** Cash figure to display: Plaid available, else inferred balance - positions. */
   estimatedCash: number | null;
   /** Stock positions only — cash-equivalent holdings (MMF, sweeps) excluded. */
@@ -133,15 +135,22 @@ interface RangePortfolio {
 
       <section class="toolbar">
         <div class="range-inputs">
-          <label>From <input type="date" [ngModel]="from()" (ngModelChange)="from.set($event)" (change)="applyRange()" /></label>
-          <label>To <input type="date" [ngModel]="to()" (ngModelChange)="to.set($event)" (change)="applyRange()" /></label>
+          @if (!singleDay()) {
+            <label>From <input type="date" [ngModel]="from()" (ngModelChange)="from.set($event)" (change)="applyRange()" /></label>
+            <label>To <input type="date" [ngModel]="to()" (ngModelChange)="to.set($event)" (change)="applyRange()" /></label>
+          } @else {
+            <label>Day <input type="date" [ngModel]="from()" (ngModelChange)="pickSingleDay($event)" /></label>
+          }
         </div>
         <div class="presets">
           @if (rangeError()) {
             <span class="range-error">{{ rangeError() }}</span>
           }
           <app-range-chips #rangeChips (range)="onRangeChips($event)" />
-          @if (rangeActive()) {
+          <button class="chip" [class.active]="singleDay()" (click)="toggleSingleDay()" title="One date vs the previous trading day — portfolio performance only">
+            📅 Single day
+          </button>
+          @if (rangeActive() && !singleDay()) {
             <button class="chip clear" (click)="clearRange()">✕ Clear range</button>
           }
           <button class="chip refresh" (click)="updatePrices()" [disabled]="priceBusy()">
@@ -192,41 +201,16 @@ interface RangePortfolio {
         </section>
       }
 
-      @if (rangeActive() && benchPerf().length) {
-        <section class="table-card benchmarks">
-          <h2>Indices over the selected range</h2>
-          <table>
-            <thead>
-              <tr><th>Index</th><th class="right">Range change</th><th class="right">From</th><th class="right">To</th></tr>
-            </thead>
-            <tbody>
-              @for (b of benchPerf(); track b.symbol) {
-                <tr>
-                  <td class="symbol">{{ b.symbol }}</td>
-                  <td class="right num"
-                      [class.positive]="(b.changePct ?? 0) >= 0"
-                      [class.negative]="(b.changePct ?? 0) < 0">
-                    {{ b.changePct !== null ? (b.changePct >= 0 ? '+' : '') + b.changePct.toFixed(2) + '%' : '—' }}
-                  </td>
-                  <td class="right muted num">{{ money(b.startPrice) }} ({{ b.startDate }})</td>
-                  <td class="right muted num">{{ money(b.endPrice) }} ({{ b.endDate }})</td>
-                </tr>
-              }
-            </tbody>
-          </table>
-        </section>
-      }
-
-      @if (rangeActive()) {
+      @if (rangeActive() || singleDayView()) {
         <!-- ================= RANGE MODE ================= -->
         <section class="cards">
           <div class="card highlight">
-            <span class="label">Value at {{ to() }}</span>
+            <span class="label">Value at {{ singleDay() ? from() : to() }}</span>
             <span class="value">{{ money(rangeTotals().endValue) }}</span>
-            <span class="sub">{{ rangeRows().length }} positions · from {{ rangeRows()[0]?.startDate || from() }}</span>
+            <span class="sub">{{ rangeRows().length }} positions · {{ singleDay() ? 'vs previous trading day ' + (prevDay() || '—') : 'from ' + (rangeRows()[0]?.startDate || from()) }}</span>
           </div>
           <div class="card">
-            <span class="label">Range P&amp;L</span>
+            <span class="label">{{ singleDay() ? 'Day P&amp;L' : 'Range P&amp;L' }}</span>
             <span class="value" [class.positive]="rangeTotals().change >= 0" [class.negative]="rangeTotals().change < 0">
               {{ signedMoney(rangeTotals().change) }}
             </span>
@@ -237,6 +221,7 @@ interface RangePortfolio {
           <div class="card">
             <span class="label">Value at {{ rangeRows()[0]?.startDate || from() }}</span>
             <span class="value">{{ money(rangeTotals().startValue) }}</span>
+            @if (singleDay()) { <span class="sub">previous trading day</span> }
           </div>
         </section>
 
@@ -246,7 +231,7 @@ interface RangePortfolio {
               <h2>{{ p.accountName }}</h2>
               <div class="portfolio-stats">
                 <span class="stat">
-                  <span class="stat-label">Range P&amp;L</span>
+                  <span class="stat-label">{{ singleDay() ? 'Day P&amp;L' : 'Range P&amp;L' }}</span>
                   <span class="stat-value" [class.positive]="p.totals.change >= 0" [class.negative]="p.totals.change < 0">
                     {{ signedMoney(p.totals.change) }}
                     ({{ p.totals.changePct >= 0 ? '+' : '' }}{{ p.totals.changePct.toFixed(2) }}%)
@@ -420,6 +405,12 @@ interface RangePortfolio {
               <p class="match-note ok">✓ Recorded positions match the invested value the institution reports
                 — {{ money(p.accountBalance) }} total − {{ money(p.availableBalance) }} cash</p>
             }
+            @if (p.matchState === 'stale') {
+              <p class="match-note ok">✓ Recorded positions match — the institution's balance is
+                still valued at the previous trading day's close. {{ money(p.staleAmount) }} of the
+                difference is one day of price movement, not missing positions —
+                it resolves on the next balance refresh.</p>
+            }
             @if (p.matchState === 'gap' && p.gapAmount > 0) {
               <p class="match-note warn">⚠ {{ money(p.gapAmount) }} of the invested value
                 ({{ money(p.accountBalance) }} total − {{ money(p.availableBalance) }} cash) has no recorded position —
@@ -464,6 +455,7 @@ interface RangePortfolio {
                   <tr>
                     <th class="sortable" title="Sort" (click)="togglePosSort(p.accountId, 'symbol')">Symbol{{ sortArrow(p.accountId, 'symbol') }}</th>
                     <th class="sortable" title="Sort" (click)="togglePosSort(p.accountId, 'name')">Name{{ sortArrow(p.accountId, 'name') }}</th>
+                    <th class="right sortable" title="Date the price was stamped (Plaid sync / latest history point) — can lag the market close by a session" (click)="togglePosSort(p.accountId, 'asof')">Price date{{ sortArrow(p.accountId, 'asof') }}</th>
                     <th class="right sortable" title="Sort" (click)="togglePosSort(p.accountId, 'qty')">Qty{{ sortArrow(p.accountId, 'qty') }}</th>
                     <th class="right sortable" title="Sort" (click)="togglePosSort(p.accountId, 'price')">Price{{ sortArrow(p.accountId, 'price') }}</th>
                     <th class="right sortable" title="Sort" (click)="togglePosSort(p.accountId, 'value')">Value{{ sortArrow(p.accountId, 'value') }}</th>
@@ -492,6 +484,11 @@ interface RangePortfolio {
                         }
                       </td>
                       <td>{{ h.securityName || '—' }}</td>
+                      <td class="right num">
+                        @if (h.priceAsOf) {
+                          <span class="asof">{{ asOfLabel(h.priceAsOf) }}</span>
+                        } @else { — }
+                      </td>
                       <td class="right num">
                         {{ qty(h.quantity) }}
                         @if ((h.soldQuantity ?? 0) > 0.0001) {
@@ -800,6 +797,7 @@ interface RangePortfolio {
       background: var(--surface); color: var(--muted); font-size: 0.8rem; cursor: pointer;
     }
     .chip:hover { border-color: var(--accent); color: var(--accent); }
+    .chip.active { border-color: var(--accent); color: var(--accent); background: rgb(var(--accent-rgb) / 0.10); font-weight: 600; }
     .chip.clear { color: var(--danger); border-color: var(--danger); }
     .chip.refresh { color: var(--accent); border-color: var(--accent); }
     .price-msg { font-size: 0.82rem; color: var(--muted); margin: -0.5rem 0 1rem; }
@@ -812,7 +810,6 @@ interface RangePortfolio {
       color: #92400e; background: #fef3c7; border-radius: 999px; vertical-align: middle;
     }
     .range-error { color: var(--danger); font-size: 0.82rem; margin-right: 0.5rem; }
-    .benchmarks h2 { font-size: 0.95rem; margin: 0.5rem 0; }
     .anchor-section { scroll-margin-top: 1rem; }
     .ugl-stats { display: flex; gap: 2.5rem; flex-wrap: wrap; padding: 0.25rem 0 0.5rem; }
     .bench-add {
@@ -889,26 +886,48 @@ interface RangePortfolio {
        horizontal-scroll behavior untouched. */
     @media (min-width: 900px) {
       .portfolio .table-card > table { table-layout: fixed; }
-      /* The 10 fixed columns sum to ~1144px, so below a ~1690px viewport the
-         slack-absorbing NAME column collapsed to ZERO and the table overflowed
-         its card. Floor: NAME gets ≥14rem and the card scrolls horizontally
-         until the viewport is wide enough for the table to fill the screen
-         (then NAME absorbs all remaining slack — the intended full-width look). */
+      /* The fixed columns sum to ~1248px + NAME, so below a ~1900px viewport
+         the slack-absorbing NAME column would collapse to ZERO and the table
+         would overflow its card. Floor: NAME gets ≥14rem and the card scrolls
+         horizontally until the viewport is wide enough for the table to fill
+         the screen (then NAME absorbs all remaining slack — the intended
+         full-width look). Every column of BOTH tables has an explicit width:
+         with table-layout:fixed, unnamed columns share the slack equally, and
+         one unnamed column left the whole leftover width stranded on a single
+         cell instead of letting NAME absorb it (the “table not full screen”
+         look). 2026-12-23: Sync date column added to the positions table —
+         widths re-numbered and scoped per table so range mode keeps its old
+         geometry. 2026-12-24: column renamed Sync date → Price date — it
+         shows the date the displayed PRICE belongs to (Plaid's as-of date),
+         not the date a sync ran. */
       .portfolio .table-card { overflow-x: auto; }
-      .portfolio .table-card > table.positions { min-width: 85.5rem; } /* 71.5rem fixed + 14rem NAME floor */
       .portfolio .table-card > table td:nth-child(2) {
         overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
       }
-      .portfolio .table-card > table th:nth-child(1)  { width: 11.5rem; } /* Symbol — wide enough for ticker + sold/cash badge on ONE line */
-      .portfolio .table-card > table th:nth-child(3)  { width: 6.5rem; }  /* Qty / Qty */
-      .portfolio .table-card > table th:nth-child(4)  { width: 7rem; }    /* Price / Start px */
-      .portfolio .table-card > table th:nth-child(5)  { width: 7.5rem; }  /* Value / End px */
-      .portfolio .table-card > table th:nth-child(6)  { width: 6rem; }    /* Weight / Change */
-      .portfolio .table-card > table th:nth-child(7)  { width: 7rem; }    /* Day / Position P&L */
-      .portfolio .table-card > table th:nth-child(8)  { width: 8.5rem; }  /* Day P&L (main) / Value at end (range) */
-      .portfolio .table-card > table th:nth-child(9)  { width: 6rem; }    /* Day % (main mode only) */
-      .portfolio .table-card > table th:nth-child(10) { width: 8.5rem; }  /* Total P&L (main mode only) */
-      .portfolio .table-card > table th:nth-child(11) { width: 3rem; }    /* actions (main mode only) */
+      /* Main positions table (12 columns: Symbol, Name, Price date, Qty, Price,
+         Value, Weight, Day, Day P&L, Day %, Total P&L, actions). */
+      .portfolio .table-card > table.positions { min-width: 92rem; } /* 78rem fixed + 14rem NAME floor */
+      .portfolio .table-card > table.positions th:nth-child(1)  { width: 11.5rem; } /* Symbol — wide enough for ticker + sold/cash badge on ONE line */
+      .portfolio .table-card > table.positions th:nth-child(3)  { width: 6.5rem; }  /* Price date (MM/dd/yyyy) */
+      .portfolio .table-card > table.positions th:nth-child(4)  { width: 6.5rem; }  /* Qty */
+      .portfolio .table-card > table.positions th:nth-child(5)  { width: 7rem; }    /* Price */
+      .portfolio .table-card > table.positions th:nth-child(6)  { width: 7.5rem; }  /* Value */
+      .portfolio .table-card > table.positions th:nth-child(7)  { width: 6rem; }    /* Weight */
+      .portfolio .table-card > table.positions th:nth-child(8)  { width: 7rem; }    /* Day */
+      .portfolio .table-card > table.positions th:nth-child(9)  { width: 8.5rem; }  /* Day P&L */
+      .portfolio .table-card > table.positions th:nth-child(10) { width: 6rem; }    /* Day % */
+      .portfolio .table-card > table.positions th:nth-child(11) { width: 8.5rem; }  /* Total P&L */
+      .portfolio .table-card > table.positions th:nth-child(12) { width: 3rem; }    /* actions */
+      /* Range-mode table (8 columns: Symbol, Name, Qty, Start px, End px,
+         Change, Position P&L, Value at end) — unchanged geometry. */
+      .portfolio .table-card > table:not(.positions) { min-width: 85.5rem; } /* 71.5rem fixed + 14rem NAME floor */
+      .portfolio .table-card > table:not(.positions) th:nth-child(1) { width: 11.5rem; } /* Symbol */
+      .portfolio .table-card > table:not(.positions) th:nth-child(3) { width: 6.5rem; }  /* Qty */
+      .portfolio .table-card > table:not(.positions) th:nth-child(4) { width: 7rem; }    /* Start px */
+      .portfolio .table-card > table:not(.positions) th:nth-child(5) { width: 7.5rem; }  /* End px */
+      .portfolio .table-card > table:not(.positions) th:nth-child(6) { width: 6rem; }    /* Change */
+      .portfolio .table-card > table:not(.positions) th:nth-child(7) { width: 7rem; }    /* Position P&L */
+      .portfolio .table-card > table:not(.positions) th:nth-child(8) { width: 8.5rem; }  /* Value at end */
     }
     th, td { text-align: left; padding: 0.5rem 0.4rem; border-bottom: 1px solid var(--border); font-size: 0.9rem; }
     th { color: var(--muted); font-size: 0.72rem; text-transform: uppercase; }
@@ -1002,6 +1021,9 @@ interface RangePortfolio {
       font-size: 0.6rem; font-weight: 700; text-transform: uppercase;
       color: #92400e; background: #fef3c7; border-radius: 999px; vertical-align: middle;
     }
+    .asof {
+      font-size: 0.78rem; color: var(--muted); white-space: nowrap;
+    }
     .chip.mini {
       padding: 0.1rem 0.5rem; border: 1px solid var(--border); border-radius: 999px;
       background: none; color: var(--muted); font-size: 0.65rem; cursor: pointer; margin-left: 0.3rem;
@@ -1065,7 +1087,6 @@ export class HoldingsComponent implements OnDestroy {
   /** All accounts (for empty Plaid groups + inferred cash). */
   readonly accounts = signal<AccountView[]>([]);
   readonly loadError = signal<string | null>(null);
-  readonly benchPerf = signal<BenchmarkPerformanceView[]>([]);
   readonly priceBusy = signal(false);
   readonly priceMsg = signal<string | null>(null);
 
@@ -1075,6 +1096,12 @@ export class HoldingsComponent implements OnDestroy {
   readonly perf = signal<PerformanceView[]>([]);
   readonly rangeActive = computed(() => this.from() !== '' && this.to() !== '');
   readonly rangeError = signal<string | null>(null);
+
+  /** Single-day mode: one date compared against the previous trading day —
+   *  portfolio performance cards only, no per-stock tables. */
+  readonly singleDay = signal(false);
+  readonly prevDay = signal('');
+  readonly singleDayView = computed(() => this.singleDay() && this.prevDay() !== '');
 
   readonly rangeRows = computed(() =>
     this.perf().filter((r) => r.startDate !== null && r.endDate !== null),
@@ -1138,6 +1165,7 @@ export class HoldingsComponent implements OnDestroy {
         usesAvailableCash: m.usesAvailableCash,
         matchState: m.matchState,
         gapAmount: m.gapAmount,
+        staleAmount: m.staleAmount,
         estimatedCash: m.cash,
         stocks: m.stockValue,
         displayCash,
@@ -1167,6 +1195,7 @@ export class HoldingsComponent implements OnDestroy {
         usesAvailableCash: m.usesAvailableCash,
         matchState: m.matchState,
         gapAmount: m.gapAmount,
+        staleAmount: m.staleAmount,
         estimatedCash: m.cash,
         stocks: m.stockValue,
         displayCash: m.usesAvailableCash ? a.availableBalance : m.cash,
@@ -1198,11 +1227,23 @@ export class HoldingsComponent implements OnDestroy {
     available: number | null,
     holdingsList: HoldingView[],
     totalValue: number,
-  ): { usesAvailableCash: boolean; matchState: 'matched' | 'gap' | null; gapAmount: number; cash: number | null; stockValue: number } {
+  ): { usesAvailableCash: boolean; matchState: 'matched' | 'gap' | 'stale' | null; gapAmount: number; staleAmount: number; cash: number | null; stockValue: number } {
+    const isCashEquiv = (h: HoldingView) => h.cash || h.cashAuto || h.securityType === 'cash';
     const cashEquivValue = holdingsList
-      .filter((h) => h.cash || h.cashAuto || h.securityType === 'cash')
+      .filter(isCashEquiv)
       .reduce((s, h) => s + (h.totalValue ?? 0), 0);
     const stockValue = Math.max(0, totalValue - cashEquivValue);
+
+    // Stock positions valued at the PRIOR close: each holding's dailyChange
+    // is (newest history close − prior close) per share, so value minus
+    // dailyChange × qty steps it back one trading day. Trusted only when
+    // every non-cash position has a dailyChange (full history coverage).
+    const stockHoldings = holdingsList.filter((h) => !isCashEquiv(h) && (h.totalValue ?? 0) > 0);
+    const prevDayStockValue = stockHoldings.length > 0
+      && stockHoldings.every((h) => h.dailyChange !== null && h.quantity !== null)
+      ? stockHoldings.reduce(
+          (s, h) => s + (h.totalValue ?? 0) - (h.dailyChange as number) * (h.quantity as number), 0)
+      : null;
 
     const usesAvailableCash = source !== 'MANUAL' && available !== null
       && balance !== null && available < balance - 0.01;
@@ -1219,10 +1260,19 @@ export class HoldingsComponent implements OnDestroy {
       const tolerance = Math.max(100, expectedInvested * 0.01);
       const matched = Math.abs(gapStocks) <= tolerance || Math.abs(gapWithMMF) <= tolerance;
       const gapAmount = Math.abs(gapWithMMF) <= Math.abs(gapStocks) ? gapWithMMF : gapStocks;
+      // Stale-balance check: past the general tolerance, but the institution's
+      // invested value equals the positions' value at the PRIOR close within
+      // tolerance — its balance endpoint is lagging one session while our
+      // prices are the fresh official closes. The difference is pure price
+      // move, not a missing/extra position (verified 2026-12-23 Roth 401K:
+      // $16,780.05 = the 12/22→12/23 move, matching to the penny).
+      const stale = !matched && prevDayStockValue !== null
+        && Math.abs(expectedInvested - prevDayStockValue) <= tolerance;
       return {
         usesAvailableCash: true,
-        matchState: matched ? 'matched' : 'gap',
+        matchState: matched ? 'matched' : stale ? 'stale' : 'gap',
         gapAmount,
+        staleAmount: stale ? stockValue - (prevDayStockValue as number) : 0,
         cash: available,
         stockValue,
       };
@@ -1232,7 +1282,7 @@ export class HoldingsComponent implements OnDestroy {
     const cash = source !== 'MANUAL' && balance !== null
       ? Math.max(0, balance - totalValue)
       : null;
-    return { usesAvailableCash: false, matchState: null, gapAmount: 0, cash, stockValue };
+    return { usesAvailableCash: false, matchState: null, gapAmount: 0, staleAmount: 0, cash, stockValue };
   }
 
   /** Per-symbol allocation across all portfolios (position values; cash excluded). */
@@ -1455,12 +1505,12 @@ export class HoldingsComponent implements OnDestroy {
 
   /**
    * Scroll to a deep-linked section, then keep re-checking for a couple of
-   * seconds: the page's other cards (benchmarks, allocation, pending trades)
+   * seconds: the page's other cards (allocation, pending trades)
    * load on separate subscribes and can grow ABOVE the target after the
    * first scroll, pushing it down. Corrections stop as soon as the section
    * sits near the top (or the attempt budget runs out). The budget is
    * generous (~6s) because a cold first visit can have API responses
-   * (benchmarks, allocation) landing well after the initial scroll.
+   * (allocation) landing well after the initial scroll.
    */
   private deepLinkScroll(id: string): void {
     const el = document.getElementById(id);
@@ -2013,14 +2063,18 @@ export class HoldingsComponent implements OnDestroy {
     const f = this.from();
     const t = this.to();
     this.rangeError.set(null);
+    if (f && t && f === t && !this.singleDay()) {
+      // Same date in both boxes = the single-day view (that day vs the
+      // previous trading day) — portfolio performance only.
+      this.singleDay.set(true);
+      this.to.set('');
+      this.applySingleDay();
+      return;
+    }
     if (!f || !t || f > t) {
       this.perf.set([]);
       return;
     }
-    this.api.benchmarkPerformance(f, t).subscribe({
-      next: (rows) => this.benchPerf.set(rows),
-      error: () => this.benchPerf.set([]),
-    });
     this.api.holdingPerformance(f, t).subscribe({
       next: (rows) => this.perf.set(rows),
       error: (err) => {
@@ -2037,6 +2091,8 @@ export class HoldingsComponent implements OnDestroy {
   @ViewChild('rangeChips') rangeChips?: RangeChipsComponent;
 
   onRangeChips(r: { from: string; to: string }): void {
+    this.singleDay.set(false);
+    this.prevDay.set('');
     this.from.set(r.from);
     this.to.set(r.to);
     this.applyRange();
@@ -2046,9 +2102,64 @@ export class HoldingsComponent implements OnDestroy {
     this.from.set('');
     this.to.set('');
     this.perf.set([]);
-    this.benchPerf.set([]);
     this.rangeError.set(null);
+    this.singleDay.set(false);
+    this.prevDay.set('');
     this.rangeChips?.clear();
+  }
+
+  toggleSingleDay(): void {
+    const on = !this.singleDay();
+    this.singleDay.set(on);
+    this.rangeError.set(null);
+    this.perf.set([]);
+    this.prevDay.set('');
+    if (!on) return;
+    // Seed with the newest date we actually have closes for (else today).
+    if (!this.from()) this.from.set(this.latestPriceDate() ?? this.iso(new Date()));
+    this.to.set('');
+    this.applySingleDay();
+  }
+
+  pickSingleDay(v: string): void {
+    this.from.set(v);
+    this.applySingleDay();
+  }
+
+  /**
+   * Single-day performance: resolve the previous TRADING day from the stored
+   * daily valuation series (weekends/holidays drop out automatically), then
+   * load day-vs-prev-day through the same engine as range mode. Portfolio
+   * cards only — the per-stock tables and index comparison stay hidden.
+   */
+  applySingleDay(): void {
+    const day = this.from();
+    this.rangeError.set(null);
+    this.perf.set([]);
+    this.prevDay.set('');
+    if (!day || !this.singleDay()) return;
+    const start = new Date(day + 'T00:00:00');
+    start.setDate(start.getDate() - 21);
+    this.api.performanceDaily(this.iso(start), day).subscribe({
+      next: (r) => {
+        const dates = (r.points ?? []).map((p) => p.date).filter((d) => d <= day).sort();
+        if (!dates.includes(day)) {
+          this.rangeError.set('No stored closing prices for ' + day + ' — pick a trading day.');
+          return;
+        }
+        const prev = dates.filter((d) => d < day).pop();
+        if (!prev) {
+          this.rangeError.set('No earlier trading day found before ' + day + '.');
+          return;
+        }
+        this.prevDay.set(prev);
+        this.api.holdingPerformance(prev, day).subscribe({
+          next: (rows) => this.perf.set(rows),
+          error: () => this.rangeError.set('Could not load day performance.'),
+        });
+      },
+      error: () => this.rangeError.set('Could not load the daily series.'),
+    });
   }
 
   /** Local-date ISO string (toISOString would shift the date in UTC evenings). */
@@ -2143,6 +2254,7 @@ export class HoldingsComponent implements OnDestroy {
         case 'symbol': return h.symbol ? h.symbol.toLowerCase() : null;
         case 'name': return h.securityName ? h.securityName.toLowerCase() : null;
         case 'qty': return h.quantity;
+        case 'asof': return h.priceAsOf ? h.priceAsOf.replaceAll('-', '') : null;
         case 'price': return h.price;
         case 'value': return h.totalValue;
         case 'weight': return total ? (h.totalValue ?? 0) / total : null;
@@ -2179,6 +2291,13 @@ export class HoldingsComponent implements OnDestroy {
   qty(value: number | null | undefined): string {
     if (value === null || value === undefined) return '—';
     return value.toLocaleString('en-US', { maximumFractionDigits: 4 });
+  }
+
+  /** Short label for a price's as-of date (ISO yyyy-MM-dd -> "12/23/2026"). */
+  asOfLabel(iso: string): string {
+    const d = new Date(iso + 'T00:00:00');
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' });
   }
 
   /** Exposed for templates (amount sign formatting). */

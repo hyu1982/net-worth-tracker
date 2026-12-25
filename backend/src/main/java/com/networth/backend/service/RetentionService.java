@@ -18,11 +18,15 @@ import java.time.temporal.ChronoUnit;
 /**
  * Data retention — multi-tenant (V34):
  *
- *  - Sync payload logs are GLOBAL diagnostic data: always capped at
- *    {@link #DEFAULT_PAYLOAD_LOG_DAYS} (30 days), regardless of user settings.
+ *  - Sync payload logs are GLOBAL diagnostic data: kept FOREVER by default
+ *    (user request 2026-12-22 — the old hardcoded 30-day auto-prune is gone).
+ *    The global `retention.payload-days` setting (0 = keep everything) gates
+ *    any automatic pruning, and the manual trigger accepts an explicit
+ *    payloadDays override for on-demand cleanup.
  *  - Each user's Plaid-synced transactions are pruned per that user's own
- *    `retention.days` setting (0 = keep everything). The nightly job walks
- *    every user; the manual trigger prunes just the calling user.
+ *    `retention.days` setting (0 = keep everything, the default). The
+ *    nightly job walks every user; the manual trigger prunes just the
+ *    calling user.
  *
  * Never touched: manual transaction entries, holdings, purchase lots, price
  * history, net-worth history, ledger books, and everything user-entered.
@@ -31,7 +35,6 @@ import java.time.temporal.ChronoUnit;
 public class RetentionService {
 
     private static final Logger log = LoggerFactory.getLogger(RetentionService.class);
-    static final int DEFAULT_PAYLOAD_LOG_DAYS = 30;
 
     private final SyncPayloadLogRepository payloadRepo;
     private final AccountTransactionRepository txnRepo;
@@ -48,12 +51,17 @@ public class RetentionService {
         this.settings = settings;
     }
 
-    /** Nightly prune at 3:15 AM ET — payload cap + every user's transactions. */
+    /** Nightly prune at 3:15 AM ET — payload cap (only when configured) +
+     *  every user's transactions (only when that user opted in). */
     @Scheduled(cron = "0 15 3 * * *", zone = "America/New_York")
     @Transactional
     public void pruneNightly() {
-        long payloads = payloadRepo.deleteByCreatedAtBefore(
-                Instant.now().minus(DEFAULT_PAYLOAD_LOG_DAYS, ChronoUnit.DAYS));
+        long payloads = 0;
+        int payloadDays = settings.retentionPayloadDays();
+        if (payloadDays > 0) {
+            payloads = payloadRepo.deleteByCreatedAtBefore(
+                    Instant.now().minus(payloadDays, ChronoUnit.DAYS));
+        }
 
         long txns = 0;
         for (AppUser user : userRepo.findAll()) {
@@ -70,11 +78,17 @@ public class RetentionService {
         }
     }
 
-    /** Manual prune for one user (Settings page button) — same logic, one user. */
+    /** Manual prune for one user (Settings page button) — same logic, one
+     *  user. payloadDaysOverride (nullable) replaces the configured
+     *  payload-log cutoff for this single run. */
     @Transactional
-    public PruneResult pruneNow(Long userId) {
-        long payloads = payloadRepo.deleteByCreatedAtBefore(
-                Instant.now().minus(DEFAULT_PAYLOAD_LOG_DAYS, ChronoUnit.DAYS));
+    public PruneResult pruneNow(Long userId, Integer payloadDaysOverride) {
+        int payloadDays = payloadDaysOverride != null ? payloadDaysOverride : settings.retentionPayloadDays();
+        long payloads = 0;
+        if (payloadDays > 0) {
+            payloads = payloadRepo.deleteByCreatedAtBefore(
+                    Instant.now().minus(payloadDays, ChronoUnit.DAYS));
+        }
 
         long txns = 0;
         int days = settings.retentionDays(userId);
