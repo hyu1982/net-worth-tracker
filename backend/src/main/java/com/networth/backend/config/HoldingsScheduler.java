@@ -9,8 +9,11 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
- * Weekday INVESTMENTS-ONLY syncs after the US market close, in three ET
- * passes: 5:00 PM (first — always syncs every enabled connection), then
+ * Weekday INVESTMENTS-ONLY syncs after the US market close, in four ET
+ * passes: 4:05 PM (Robinhood connections only — their Plaid feed starts
+ * reporting EXTENDED-HOURS prices after the close instead of the 4:00 PM
+ * close, so they sync right after the bell; user decision 2026-12-25),
+ * 5:00 PM (first main pass — every OTHER enabled connection), then
  * 7:00 PM and 9:00 PM retries that ONLY touch connections whose newest
  * recorded price is still from a previous day. Institutions post end-of-day
  * prices at different hours (a 4:30 PM — and often even an early-evening —
@@ -29,7 +32,7 @@ import org.springframework.stereotype.Component;
  * verified 2026-12-24). The 9 PM pass then runs the rest of the nightly
  * work after the last investments retry: the transaction sync (every
  * connection, toggle-independent) and the net-worth snapshots. (The old
- * standalone 8:30 PM job was removed — these three passes are the whole
+ * standalone 8:30 PM job was removed — these passes are the whole
  * schedule.)
  *
  * Bank accounts, checking transactions, and credit cards are NOT touched by
@@ -59,13 +62,27 @@ public class HoldingsScheduler {
         this.netWorthService = netWorthService;
     }
 
-    /** First pass: 5:00 PM ET — sync every enabled connection FIRST (Plaid
-     *  owns quantities/cost basis/lots), then refresh the Yahoo/Finnhub price
-     *  history, whose refreshHoldingPrices step corrects any position whose
-     *  Plaid-stamped price is older than the settled close just stored. */
+    /** Pass 0: 4:05 PM ET — ROBINHOOD connections only (user decision
+     *  2026-12-25). Robinhood's Plaid feed shows extended-hours trading
+     *  prices instead of the 4:00 PM close after the bell, so it must be
+     *  synced right after the close, before the feed drifts. Everything else
+     *  stays on the 5:00 PM schedule; a successful run here is logged OK,
+     *  which also keeps the 7 PM / 9 PM retries from re-syncing it. */
+    @Scheduled(cron = "0 5 16 * * MON-FRI", zone = "America/New_York")
+    public void robinhoodSyncEarlyPass() {
+        log.info("4:05 PM Robinhood investments sync starting (early pass — pre-extended-hours)");
+        plaidService.syncInvestmentsRobinhoodEarly();
+        log.info("4:05 PM Robinhood investments sync finished");
+    }
+
+    /** First main pass: 5:00 PM ET — sync every enabled connection EXCEPT
+     *  Robinhood (Plaid owns quantities/cost basis/lots), then refresh the
+     *  Yahoo/Finnhub price history, whose refreshHoldingPrices step corrects
+     *  any position whose Plaid-stamped price is older than the settled close
+     *  just stored. */
     @Scheduled(cron = "0 0 17 * * MON-FRI", zone = "America/New_York")
     public void investmentsSyncFirstPass() {
-        log.info("5 PM investments sync starting (first pass — all connections)");
+        log.info("5 PM investments sync starting (first pass — all connections except Robinhood)");
         plaidService.syncInvestmentsDaily();
         log.info("5 PM investments sync finished");
         log.info("5 PM market-data refresh starting (Yahoo closes + discrepancy correction)");

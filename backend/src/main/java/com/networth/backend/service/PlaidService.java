@@ -710,7 +710,24 @@ public class PlaidService {
         }
     }
 
-    /** Daily job: investments-only sync across every enabled item that has investment accounts. */
+    /**
+     * True when this connection belongs to Robinhood. Robinhood's Plaid feed
+     * starts reporting EXTENDED-HOURS prices shortly after 4 PM ET instead of
+     * the 4:00 PM close (user decision 2026-12-25), so its daily sync runs at
+     * 4:05 PM ET (see HoldingsScheduler) and is EXCLUDED from the 5 PM pass —
+     * otherwise the later sync would overwrite the closing prices with
+     * extended-hours quotes. Matched case-insensitively on the institution
+     * name Plaid reports in item metadata.
+     */
+    public static boolean isRobinhoodItem(PlaidItem item) {
+        String name = item.getInstitutionName();
+        return name != null && name.toLowerCase(java.util.Locale.ROOT).contains("robinhood");
+    }
+
+    /** Daily job: investments-only sync across every enabled item that has
+     *  investment accounts, EXCEPT Robinhood — those sync in the earlier
+     *  4:05 PM ET pass because their feed drifts to extended-hours prices
+     *  after the close. */
     public void syncInvestmentsDaily() {
         for (PlaidItem item : itemRepo.findAll()) {
             if (!item.isDailySync()) {
@@ -718,10 +735,35 @@ public class PlaidService {
                         item.getItemId());
                 continue;
             }
+            if (isRobinhoodItem(item)) {
+                log.info("Daily investments sync skipped for Robinhood connection {} (handled by the 4:05 PM ET pass)",
+                        item.getItemId());
+                continue;
+            }
             boolean hasInvestments = accountRepo.findByItemIdIn(List.of(item.getId())).stream()
                     .anyMatch(a -> isInvestmentAccount(a.getAccountType(), a.getSubtype()));
             if (!hasInvestments) continue;
             syncInvestmentsForItem(item, "Daily");
+        }
+    }
+
+    /**
+     * 4:05 PM ET pass: investments sync for ROBINHOOD connections only
+     * (user decision 2026-12-25). Robinhood shows extended-hours trading
+     * prices after the close instead of the 4:00 PM close like everyone else,
+     * so the sync must happen right after the close, before the feed drifts.
+     * Everything else stays on the 5:00 PM schedule. The 7 PM / 9 PM retry
+     * passes need no change: a successful 4:05 sync is logged as OK, so
+     * Robinhood is skipped there by the same-day check.
+     */
+    public void syncInvestmentsRobinhoodEarly() {
+        for (PlaidItem item : itemRepo.findAll()) {
+            if (!item.isDailySync()) continue;
+            if (!isRobinhoodItem(item)) continue;
+            boolean hasInvestments = accountRepo.findByItemIdIn(List.of(item.getId())).stream()
+                    .anyMatch(a -> isInvestmentAccount(a.getAccountType(), a.getSubtype()));
+            if (!hasInvestments) continue;
+            syncInvestmentsForItem(item, "4:05 PM Robinhood");
         }
     }
 

@@ -48,23 +48,26 @@ import { AppTopbarComponent } from '../../core/topbar.component';
             <strong>investment net worth</strong> — net worth excluding precious
             metals and crypto-exchange accounts. Snapshots are recorded
             <strong>automatically every weekday night</strong> (right after the
-            8:30 PM sync, once balances and prices are fresh) and again whenever
+            evening sync passes, once balances and prices are fresh) and again whenever
             the dashboard loads — the history chart builds a point per trading
             day with no visits required.
           </p>
           <p class="q">How does data stay fresh?</p>
           <p class="a">
-            A built-in scheduler runs every weekday at 8:30 PM ET (after US market
-            close, once institutions have posted end-of-day prices): it syncs your
-            Plaid investments, refreshes Yahoo prices, dividends, and splits for
-            tracked symbols, and finishes by recording the night's net-worth
-            snapshots (total and investment). When Yahoo hasn't posted a same-day
+            A built-in scheduler runs every weekday after the US market close:
+            Robinhood syncs at 4:05 PM ET — right after the bell, because its feed
+            switches to extended-hours prices instead of the 4:00 PM close —
+            everything else syncs at 5:00 PM ET, with 7:00 PM and 9:00 PM retries
+            for any connection that hasn't gotten same-day data yet. The passes
+            sync your Plaid investments, refresh Yahoo prices, dividends, and
+            splits for tracked symbols, and finish by recording the night's
+            net-worth snapshots (total and investment). When Yahoo hasn't posted a same-day
             bar yet, an official <strong>Finnhub close fills the gap</strong> (when
             you've saved an API key on the Tracking page) — guarded against stale
             or junk quotes, so a missing Yahoo bar never leaves you a day behind.
             You can also sync manually from the Plaid Sync page at any time. The
-            job only runs while the backend is running — if the app was off at
-            8:30 PM, use the manual buttons there.
+            jobs only run while the backend is running — if the app was off at
+            sync time, use the manual buttons there.
           </p>
           <p class="q">Where do I change how things look?</p>
           <p class="a">
@@ -201,7 +204,7 @@ import { AppTopbarComponent } from '../../core/topbar.component';
           <p><strong>Daily breakdown</strong> — the same series as a plain table:
             every day's value, change, and change %.</p>
           <p><strong>Daily check list</strong> — a watchlist of indices/symbols (Yahoo
-            name search) that feeds the nightly 8:30 PM refresh, each with its last
+            name search) that feeds the nightly market-data refresh, each with its last
             close, as-of date and day change.</p>
           <p><strong>Symbol history</strong> — the read-only chart of stored daily
             closes for everything the app tracks: held positions, flagged tickers

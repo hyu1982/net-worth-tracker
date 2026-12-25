@@ -310,7 +310,7 @@ can't join the daily Yahoo refresh on their own. Fixes on the Investments page:
   type a ticker or fund name, saved via `PUT /api/holdings/{id}/symbol` —
   Yahoo-validated, flagged `symbol_manual` so Plaid syncs never overwrite it,
   and price history backfills from the earliest lot (or 1 year) immediately.
-  The symbol then joins the daily 8:30 PM refresh and the Tracking page
+  The symbol then joins the nightly market-data refresh and the Tracking page
   automatically. (Manual-portfolio positions keep the lenient rename.)
 - **Cash classification** is tri-state per security (`is_cash`: undecided /
   cash / not-cash) via `PUT /api/holdings/{id}/cash` (null = undecided).
@@ -525,7 +525,7 @@ all persisted per browser via `ThemeService` (`<html>` data attributes):
 ### Help & FAQ (`/faq`)
 
 In-app guide (sidebar ❓ Help & FAQ): accordion sections covering every page
-and feature — basics & net-worth formula, the daily 8:30 PM scheduler, each
+and feature — basics & net-worth formula, the nightly sync scheduler, each
 page's purpose, tickerless-fund symbol assignment, deposits/withdrawals,
 metals/crypto/real-estate/other-assets/ledger, Plaid unlinking, imports,
 profile/2FA/forgotten-password flows, and a glossary of Dietz / TWR / IRR
